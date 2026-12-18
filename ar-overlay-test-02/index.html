@@ -17,7 +17,8 @@
 <script>
 const $=id=>document.getElementById(id);
 let session=null,space=null,gl=null,layer=null,program=null,buffer=null,posLoc=null,mvpLoc=null,colorLoc=null,sizeLoc=null,alphaLoc=null;
-let frameCount=0,captures=0,points=[],voxelKeys=new Set(),lastCapture=0,scanActive=false,overlayVisible=true,raf=null,opacity=.78,pointSize=3;\nconst VOXEL_SIZE=.04, MAX_POINTS=90000;
+let frameCount=0,captures=0,points=[],voxelKeys=new Set(),lastCapture=0,scanActive=false,overlayVisible=true,raf=null,opacity=.78,pointSize=3;
+const VOXEL_SIZE=.04, MAX_POINTS=90000;
 const fmt=n=>Number.isFinite(n)?n.toFixed(2):'—';
 function status(msg,kind=''){ $('status').textContent=msg;$('status').className='status '+kind; }
 function invert4(m){
