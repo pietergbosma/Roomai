@@ -13,7 +13,7 @@
 <div class="metric"><small>3D-punten</small><strong id="points">0</strong></div><div class="metric"><small>Dieptekaart</small><strong id="resolution">—</strong></div>
 <div class="metric"><small>Breedte X</small><strong id="extentX">—</strong></div><div class="metric"><small>Diepte Z</small><strong id="extentZ">—</strong></div></div>
 <button id="download" disabled>Download puntenwolk (PLY)</button><div class="status" id="quality">Wacht op scan.</div></section>
-</main><canvas id="gl" style="display:none"></canvas>
+</main><canvas id="gl" style="position:fixed;inset:0;width:100vw;height:100dvh;pointer-events:none;z-index:-1"></canvas>
 <script>
 const $=id=>document.getElementById(id);
 let session=null,space=null,gl=null,layer=null,program=null,buffer=null,posLoc=null,mvpLoc=null,colorLoc=null,sizeLoc=null,alphaLoc=null;
@@ -48,7 +48,7 @@ function drawOverlay(pose){
  gl.useProgram(program);gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.enableVertexAttribArray(posLoc);gl.vertexAttribPointer(posLoc,3,gl.FLOAT,false,0,0);
  gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.enable(gl.DEPTH_TEST);gl.depthMask(true);
  gl.uniform1f(sizeLoc,pointSize);gl.uniform4f(colorLoc,.62,.68,1,1);gl.uniform1f(alphaLoc,opacity);
- for(const view of pose.views){const vp=view.transform.matrix,viewInv=invert4(vp);if(!viewInv)continue;const mvp=multiply(view.projectionMatrix,viewInv);const v=view.viewport;gl.viewport(v.x,v.y,v.width,v.height);gl.uniformMatrix4fv(mvpLoc,false,mvp);gl.drawArrays(gl.POINTS,0,points.length);}
+ for(const view of pose.views){const vp=view.transform.matrix,viewInv=invert4(vp);if(!viewInv)continue;const mvp=multiply(view.projectionMatrix,viewInv);const v=layer.getViewport(view);if(!v)continue;gl.viewport(v.x,v.y,v.width,v.height);gl.uniformMatrix4fv(mvpLoc,false,mvp);gl.drawArrays(gl.POINTS,0,points.length);}
 }
 function onFrame(t,frame){
  if(!session)return;raf=session.requestAnimationFrame(onFrame);const pose=frame.getViewerPose(space);if(!pose)return;frameCount++;$('frames').textContent=frameCount;
@@ -56,7 +56,7 @@ function onFrame(t,frame){
   if(depth){const inv=invert4(view.projectionMatrix);if(inv){const cols=36,rows=24;let added=0;for(let gy=0;gy<rows;gy++)for(let gx=0;gx<cols;gx++){const u=(gx+.5)/cols,v=(gy+.5)/rows;let d=NaN;try{d=depth.getDepthInMeters(u,v);}catch(e){}if(!Number.isFinite(d)||d<.2||d>8)continue;const p=reconstruct(u,v,d,inv,view.transform.matrix);if(p){points.push(p);added++;}}
     captures++;lastCapture=t;$('captures').textContent=captures;$('resolution').textContent=depth.width+' × '+depth.height;if(points.length>140000)points=points.slice(-110000);refreshBuffer();$('quality').textContent='Scan actief · '+added+' punten toegevoegd in laatste diepteframe.';}}
  }
- gl.bindFramebuffer(gl.FRAMEBUFFER,layer.framebuffer);gl.clearColor(0,0,0,0);gl.clear(gl.DEPTH_BUFFER_BIT|gl.COLOR_BUFFER_BIT);drawOverlay(pose);
+ gl.bindFramebuffer(gl.FRAMEBUFFER,layer.framebuffer);gl.clearColor(0,0,0,0);gl.clearDepth(1);gl.clear(gl.DEPTH_BUFFER_BIT|gl.COLOR_BUFFER_BIT);drawOverlay(pose);
 }
 async function start(){
  if(!navigator.xr){status('WebXR ontbreekt. Open deze pagina in Chrome op Android.','error');return;}
