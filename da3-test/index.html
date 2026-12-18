@@ -29,7 +29,7 @@ small{color:var(--muted)}
  <figure><figcaption>Originele foto</figcaption><img id="photo" alt="Gekozen foto"></figure>
  <figure><figcaption>DA3 diepte-uitvoer</figcaption><canvas id="depth"></canvas></figure>
 </div>
-<p class="muted">Deze test gebruikt een DA3-Small ONNX-export die geschikt is gemaakt voor Transformers.js. Het model wordt vanaf Hugging Face geladen; de foto zelf blijft lokaal in je browser.</p>
+<p class="muted">Deze test gebruikt een DA3-Small ONNX-export voor Transformers.js (runtime 4.2.0, passend bij de browserproject-omgeving waarvoor deze export is gemaakt). Het model wordt vanaf Hugging Face geladen; de foto zelf blijft lokaal in je browser.</p>
 </section>
 <section class="card">
 <h2>2 · Laad DA3-Small en voer de test uit</h2>
@@ -43,7 +43,7 @@ small{color:var(--muted)}
 </section>
 </main>
 <script type="module">
-import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2';
+import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.2.0';
 const $=id=>document.getElementById(id);
 const MODEL='en970/depth-anything-v3-small-onnx';
 let photoUrl=null, pipe=null, busy=false;
@@ -84,7 +84,7 @@ $('run').addEventListener('click',async()=>{
     if(line!==last){status('DA3-Small downloaden/laden…\n'+line+'\nDe eerste download kan even duren.');last=line;}
    };
    let device=(navigator.gpu&&window.isSecureContext)?'webgpu':'wasm';
-   status('DA3-Small initialiseren via '+device.toUpperCase()+'…');
+   status('Transformers.js 4.2.0 initialiseren via '+device.toUpperCase()+'…');
    try{
     pipe=await pipeline('depth-estimation',MODEL,{device,progress_callback});
    }catch(first){
@@ -102,7 +102,7 @@ $('run').addEventListener('click',async()=>{
   status('DA3-Small werkt!\nDieptekaart: '+out.w+' × '+out.h+' pixels\nVerwerking inclusief eventuele modeldownload: '+seconds+' seconden\nRuntime: '+($('run').dataset.device||'browser')+'\nDit is een relatieve diepte-uitvoer, geen centimeters.','');
  }catch(err){
   console.error(err);
-  status('DA3-test mislukt: '+(err?.message||String(err))+'\n\nTechnische fout is hierboven volledig weergegeven. Maak hiervan een screenshot.','error');
+  status('DA3-test mislukt: '+(err?.message||String(err))+'\n\nTransformers.js: 4.2.0. Fout tijdens modelinitialisatie of inferentie. Maak hiervan een screenshot.','error');
  }finally{busy=false;$('run').disabled=!photoUrl;}
 });
 </script>
