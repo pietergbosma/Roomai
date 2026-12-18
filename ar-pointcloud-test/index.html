@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#10172b"><title>RoomAI · AR point cloud test</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1120;--panel:#131e33;--line:#2c3b59;--text:#edf2ff;--muted:#a6b3ca;--accent:#8d9dff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px system-ui,-apple-system,Segoe UI,sans-serif}header{padding:18px 20px;background:#10172b;border-bottom:1px solid var(--line);font-weight:800;font-size:19px}main{max-width:850px;margin:auto;padding:16px;display:grid;gap:14px}.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px}h2{font-size:18px;margin:0 0 12px}.muted{color:var(--muted);font-size:14px;line-height:1.55}button{display:block;width:100%;padding:14px;border:1px solid var(--line);border-radius:12px;background:#202d49;color:var(--text);font-weight:750;font-size:16px;margin:9px 0}button.primary{background:var(--accent);color:#111a30;border-color:var(--accent)}button:disabled{opacity:.45}.status{padding:12px;border-radius:10px;background:#10271f;color:#a6f1d2;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:12px}.status.warn{background:#2a2111;color:#ffe0a0}.status.error{background:#30191e;color:#ffc0c8}.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.metric{padding:10px;background:#0d1628;border:1px solid var(--line);border-radius:10px}.metric small{display:block;color:var(--muted);font-size:12px}.metric strong{display:block;font-size:15px;margin-top:4px;overflow-wrap:anywhere}.note{border-left:3px solid #8797f5;padding:8px 11px;background:#192641;border-radius:4px;font-size:13px;color:#c5d0e7;line-height:1.5}canvas.preview{display:block;width:100%;height:auto;aspect-ratio:1.5;background:#080e19;border:1px solid var(--line);border-radius:12px}a{color:#b8c3ff}@media(max-width:480px){.grid{grid-template-columns:1fr 1fr}}
+</style></head><body>
+<header>RoomAI / AR-puntenwolk · test 01</header><main>
+<section class="card"><h2>1 · Wat deze test doet</h2><p class="muted">Deze test zet echte WebXR-dieptewaarden om naar 3D-punten in meters. Elk punt wordt met de camerakalibratie teruggeprojecteerd naar de camera en daarna met de gemeten AR-camerapositie in één wereldcoördinatenstelsel geplaatst. Beweeg langzaam door de woonkamer om meerdere kijkrichtingen te combineren.</p><div class="note">Dit is een eerste geometrische puntenwolk, nog geen complete scan of automatisch vloerplan. Verwacht ruis, gaten en beperkte dekking. We gebruiken uitsluitend de AR-sensoren; DA3 wordt hier niet gebruikt.</div></section>
+<section class="card"><h2>2 · Start de scan</h2><p class="muted">Gebruik Chrome op Android. Richt de camera op muren, vloer, meubels en hoeken. Loop rustig langs de ruimte en draai langzaam. Scan ongeveer 20–40 seconden. Houd objecten en muren afwisselend vanuit verschillende hoeken in beeld.</p><button class="primary" id="start">Start AR-puntwolk scan</button><button id="stop" disabled>Stop en exporteer 3D-puntenwolk</button><div class="status" id="live">Nog geen scan gestart.</div></section>
+<section class="card"><h2>3 · Scanresultaat</h2><div class="grid">
+<div class="metric"><small>AR-frames</small><strong id="frames">0</strong></div><div class="metric"><small>Diepteframes verwerkt</small><strong id="captures">0</strong></div>
+<div class="metric"><small>3D-punten</small><strong id="points">0</strong></div><div class="metric"><small>Dieptekaart</small><strong id="resolution">—</strong></div>
+<div class="metric"><small>Breedte X</small><strong id="extentX">—</strong></div><div class="metric"><small>Diepte Z</small><strong id="extentZ">—</strong></div></div>
+<p class="muted">Live bovenaanzicht (X/Z). De stippen zijn gereconstrueerde 3D-meetpunten, niet een foto.</p><canvas id="preview" class="preview" width="720" height="480"></canvas><div class="status" id="quality">Wacht op scan.</div></section>
+<section class="card"><h2>4 · Export</h2><p class="muted">Na stoppen downloadt de browser een PLY-bestand (3D-puntenwolk, meters) en een JSON-bestand met scanmetadata. PLY kun je later openen in bijvoorbeeld CloudCompare of MeshLab.</p><div class="note">Belangrijk: WebXR-diepte is metrisch, maar de nauwkeurigheid is afhankelijk van ARCore-tracking en de kwaliteit van de dieptemeting. Dit prototype doet nog geen loop-closure, globale optimalisatie of mesh-reconstructie.</div></section>
+</main><canvas id="gl" style="display:none"></canvas>
+<script>
+const $=id=>document.getElementById(id);
+let session=null,space=null,gl=null,layer=null,frameCount=0,captures=0,points=[],lastCapture=0,raf=null,endedByButton=false;
+const fmt=n=>Number.isFinite(n)?n.toFixed(2):'—';
+function status(id,msg,kind=''){ $(id).textContent=msg;$(id).className='status '+kind; }
+function invert4(a){
+ const out=new Float64Array(16),m=new Float64Array(a);
+ const inv=new Float64Array(16);
+ inv[0]=m[5]*m[10]*m[15]-m[5]*m[11]*m[14]-m[9]*m[6]*m[15]+m[9]*m[7]*m[14]+m[13]*m[6]*m[11]-m[13]*m[7]*m[10];
+ inv[4]=-m[4]*m[10]*m[15]+m[4]*m[11]*m[14]+m[8]*m[6]*m[15]-m[8]*m[7]*m[14]-m[12]*m[6]*m[11]+m[12]*m[7]*m[10];
+ inv[8]=m[4]*m[9]*m[15]-m[4]*m[11]*m[13]-m[8]*m[5]*m[15]+m[8]*m[7]*m[13]+m[12]*m[5]*m[11]-m[12]*m[7]*m[9];
+ inv[12]=-m[4]*m[9]*m[14]+m[4]*m[10]*m[13]+m[8]*m[5]*m[14]-m[8]*m[6]*m[13]-m[12]*m[5]*m[10]+m[12]*m[6]*m[9];
+ inv[1]=-m[1]*m[10]*m[15]+m[1]*m[11]*m[14]+m[9]*m[2]*m[15]-m[9]*m[3]*m[14]-m[13]*m[2]*m[11]+m[13]*m[3]*m[10];
+ inv[5]=m[0]*m[10]*m[15]-m[0]*m[11]*m[14]-m[8]*m[2]*m[15]+m[8]*m[3]*m[14]+m[12]*m[2]*m[11]-m[12]*m[3]*m[10];
+ inv[9]=-m[0]*m[9]*m[15]+m[0]*m[11]*m[13]+m[8]*m[1]*m[15]-m[8]*m[3]*m[13]-m[12]*m[1]*m[9]+m[12]*m[3]*m[9];
+ inv[13]=m[0]*m[9]*m[14]-m[0]*m[10]*m[13]-m[8]*m[1]*m[14]+m[8]*m[2]*m[13]+m[12]*m[1]*m[10]-m[12]*m[2]*m[9];
+ inv[2]=m[1]*m[6]*m[15]-m[1]*m[7]*m[14]-m[5]*m[2]*m[15]+m[5]*m[3]*m[14]+m[13]*m[2]*m[7]-m[13]*m[3]*m[6];
+ inv[6]=-m[0]*m[6]*m[15]+m[0]*m[7]*m[14]+m[4]*m[2]*m[15]-m[4]*m[3]*m[14]-m[12]*m[2]*m[7]+m[12]*m[3]*m[6];
+ inv[10]=m[0]*m[5]*m[15]-m[0]*m[7]*m[14]-m[4]*m[1]*m[15]+m[4]*m[3]*m[13]+m[12]*m[1]*m[7]-m[12]*m[3]*m[5];
+ inv[14]=-m[0]*m[5]*m[14]+m[0]*m[6]*m[13]+m[4]*m[1]*m[14]-m[4]*m[2]*m[13]-m[12]*m[1]*m[6]+m[12]*m[2]*m[5];
+ inv[3]=-m[1]*m[6]*m[11]+m[1]*m[7]*m[10]+m[5]*m[2]*m[11]-m[5]*m[3]*m[10]-m[9]*m[2]*m[7]+m[9]*m[3]*m[6];
+ inv[7]=m[0]*m[6]*m[11]-m[0]*m[7]*m[10]-m[4]*m[2]*m[11]+m[4]*m[3]*m[10]+m[8]*m[2]*m[7]-m[8]*m[3]*m[6];
+ inv[11]=-m[0]*m[5]*m[11]+m[0]*m[7]*m[9]+m[4]*m[1]*m[11]-m[4]*m[3]*m[9]-m[8]*m[1]*m[7]+m[8]*m[3]*m[5];
+ inv[15]=m[0]*m[5]*m[10]-m[0]*m[6]*m[9]-m[4]*m[1]*m[10]+m[4]*m[2]*m[9]+m[8]*m[1]*m[6]-m[8]*m[2]*m[5];
+ let det=m[0]*inv[0]+m[1]*inv[4]+m[2]*inv[8]+m[3]*inv[12];
+ if(!det)return null;det=1/det;for(let i=0;i<16;i++)out[i]=inv[i]*det;return out;
+}
+function mul4(m,v){return [m[0]*v[0]+m[4]*v[1]+m[8]*v[2]+m[12]*v[3],m[1]*v[0]+m[5]*v[1]+m[9]*v[2]+m[13]*v[3],m[2]*v[0]+m[6]*v[1]+m[10]*v[2]+m[14]*v[3],m[3]*v[0]+m[7]*v[1]+m[11]*v[2]+m[15]*v[3]];}
+function reconstruct(u,v,d,invProj,cameraWorld){
+ const ray4=mul4(invProj,[2*u-1,1-2*v,-1,1]);if(!Number.isFinite(ray4[3])||Math.abs(ray4[3])<1e-8)return null;
+ const rx=ray4[0]/ray4[3],ry=ray4[1]/ray4[3],rz=ray4[2]/ray4[3];if(rz>=-1e-8)return null;
+ const scale=d/-rz,cam=[rx*scale,ry*scale,-d,1],world=mul4(cameraWorld,cam);
+ if(!world.every(Number.isFinite))return null;return {x:world[0],y:world[1],z:world[2]};
+}
+function updateStats(){
+ $('frames').textContent=frameCount;$('captures').textContent=captures;$('points').textContent=points.length;
+ if(!points.length){drawPreview();return;}
+ const xs=points.map(p=>p.x),zs=points.map(p=>p.z);
+ $('extentX').textContent=fmt(Math.max(...xs)-Math.min(...xs))+' m';
+ $('extentZ').textContent=fmt(Math.max(...zs)-Math.min(...zs))+' m';
+ $('quality').textContent='Punten verzameld in AR-wereldcoördinaten. Scanbereik is voorlopig; controleer de export in een 3D-viewer.';
+ drawPreview();
+}
+function drawPreview(){
+ const c=$('preview'),ctx=c.getContext('2d'),w=c.width,h=c.height;ctx.clearRect(0,0,w,h);ctx.fillStyle='#080e19';ctx.fillRect(0,0,w,h);
+ if(!points.length){ctx.fillStyle='#a6b3ca';ctx.font='20px system-ui';ctx.fillText('Puntenwolk verschijnt hier',24,44);return;}
+ let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity;
+ for(const p of points){minX=Math.min(minX,p.x);maxX=Math.max(maxX,p.x);minZ=Math.min(minZ,p.z);maxZ=Math.max(maxZ,p.z);}
+ const pad=30,scale=Math.min((w-2*pad)/Math.max(maxX-minX,.3),(h-2*pad)/Math.max(maxZ-minZ,.3));
+ ctx.fillStyle='#8d9dff';for(const p of points){const x=pad+(p.x-minX)*scale,y=pad+(p.z-minZ)*scale;ctx.fillRect(x,y,3,3);}
+ ctx.fillStyle='#a6b3ca';ctx.font='14px system-ui';ctx.fillText('Bovenaanzicht · X/Z · '+points.length+' punten',14,h-12);
+}
+function download(name,content,type){const blob=new Blob([content],{type}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);}
+function exportScan(){
+ const header='ply\nformat ascii 1.0\ncomment RoomAI WebXR depth point cloud; units meters\nelement vertex '+points.length+'\nproperty float x\nproperty float y\nproperty float z\nend_header\n';
+ const body=points.map(p=>p.x.toFixed(5)+' '+p.y.toFixed(5)+' '+p.z.toFixed(5)).join('\n');
+ download('roomai-pointcloud.ply',header+body+'\n','application/octet-stream');
+ download('roomai-pointcloud-metadata.json',JSON.stringify({app:'RoomAI AR point cloud test 01',capturedAt:new Date().toISOString(),frames:frameCount,depthCaptures:captures,pointCount:points.length,units:'meters',method:'WebXR depth + inverse projection + AR viewer pose',points},null,2),'application/json');
+}
+async function start(){
+ if(!navigator.xr){status('live','WebXR ontbreekt in deze browser.','error');return;}
+ $('start').disabled=true;points=[];frameCount=0;captures=0;lastCapture=0;updateStats();status('live','AR-sessie aanvragen…');
+ try{
+  const init={requiredFeatures:['local'],optionalFeatures:['depth-sensing'],depthSensing:{usagePreference:['cpu-optimized'],dataFormatPreference:['luminance-alpha','float32']}};
+  session=await navigator.xr.requestSession('immersive-ar',init);
+  const canvas=$('gl');gl=canvas.getContext('webgl',{xrCompatible:true,alpha:true,antialias:false});if(!gl)throw new Error('WebGL-context niet beschikbaar.');
+  await gl.makeXRCompatible();layer=new XRWebGLLayer(session,gl);session.updateRenderState({baseLayer:layer});space=await session.requestReferenceSpace('local');
+  $('stop').disabled=false;status('live','AR-scan actief. Beweeg langzaam door de kamer; richt ook op muren en vloer.');
+  session.addEventListener('end',()=>{if(raf!==null)cancelAnimationFrame(raf);raf=null;session=null;$('start').disabled=false;$('stop').disabled=true;status('live','AR-sessie beëindigd. '+points.length+' punten uit '+captures+' diepteframes.');updateStats();});
+  session.requestAnimationFrame(onFrame);
+ }catch(e){session=null;$('start').disabled=false;$('stop').disabled=true;status('live','AR-start mislukt: '+(e.message||e),'error');}
+}
+function onFrame(t,frame){
+ if(!session)return;raf=session.requestAnimationFrame(onFrame);
+ const pose=frame.getViewerPose(space);if(!pose)return;frameCount++;
+ const view=pose.views[0];let depth=null;try{depth=frame.getDepthInformation(view);}catch(e){}
+ if(depth&&t-lastCapture>350){
+  const invProj=invert4(view.projectionMatrix),cameraWorld=view.transform.matrix;
+  if(invProj){
+   const cols=28,rows=16;let added=0;
+   for(let gy=0;gy<rows;gy++)for(let gx=0;gx<cols;gx++){
+    const u=(gx+.5)/cols,v=(gy+.5)/rows;let d=0;try{d=depth.getDepthInMeters(u,v);}catch(e){}
+    if(!Number.isFinite(d)||d<.2||d>8)continue;
+    const p=reconstruct(u,v,d,invProj,cameraWorld);if(!p)continue;
+    points.push(p);added++;
+   }
+   captures++;lastCapture=t;$('resolution').textContent=depth.width+' × '+depth.height;
+   if(added===0)status('live','Diepteframe ontvangen, maar geen bruikbare 3D-punten uit deze frame.','warn');
+   if(points.length>100000)points=points.slice(-80000);
+   updateStats();
+  }
+ }
+ gl.bindFramebuffer(gl.FRAMEBUFFER,layer.framebuffer);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+}
+$('start').addEventListener('click',start);
+$('stop').addEventListener('click',async()=>{if(session)await session.end();exportScan();});
+</script></body></html>
