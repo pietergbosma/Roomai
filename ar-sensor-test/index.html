@@ -19,7 +19,7 @@
 <div class="metric"><small>Camera X / Y / Z</small><strong id="position">—</strong></div>
 <div class="metric"><small>Rotatie (quaternion)</small><strong id="rotation">—</strong></div>
 <div class="metric"><small>Diepte midden</small><strong id="center">—</strong></div>
-<div class="metric"><small>Dieptekaart resolutie</small><strong id="resolution">—</strong></div></div>
+<div class="metric"><small>Dieptekaart resolutie</small><strong id="resolution">—</strong></div><div class="metric"><small>Geldige dieptepunten (35 samples)</small><strong id="valid">—</strong></div><div class="metric"><small>Dieptebereik (samples)</small><strong id="range">—</strong></div></div>
 <p class="muted">De browser levert de pose via WebXR. Als depth-sensing beschikbaar is, bevat de dieptekaart afstanden in meters. Dit is echte sensorinformatie, geen door DA3 geschatte relatieve diepte.</p></section>
 <section class="card"><h2>4 · Wat deze test bewijst</h2><div class="note">Deze eerste versie controleert alleen welke AR-sensoren jouw browser werkelijk beschikbaar stelt en verzamelt tijdgestempelde camer poses plus dieptemetingen. Er wordt nog geen 3D-model gemaakt. De volgende stap is die meetgegevens omzetten naar 3D-punten en opeenvolgende frames ruimtelijk samenvoegen.</div></section>
 </main><canvas id="gl"></canvas>
@@ -68,11 +68,25 @@ function onFrame(t,frame){
  if(depthInfo){
   depthSeen=true;$('depth').textContent='Actief · '+(session.depthUsage||'beschikbaar');
   $('resolution').textContent=depthInfo.width+' × '+depthInfo.height;
+  // getDepthInMeters expects normalized view coordinates (0..1), NOT pixel coordinates.
   let centre=null;
-  try{centre=depthInfo.getDepthInMeters(Math.floor(depthInfo.width/2),Math.floor(depthInfo.height/2));}catch(e){}
-  $('center').textContent=Number.isFinite(centre)?fmt(centre)+' m':'Geen geldige waarde';
+  try{centre=depthInfo.getDepthInMeters(0.5,0.5);}catch(e){}
+  const samples=[];
+  // Sample a 7x5 grid across the view to avoid mistaking one invalid centre pixel for a failed sensor.
+  for(let gy=0;gy<5;gy++) for(let gx=0;gx<7;gx++){
+   try{
+    const d=depthInfo.getDepthInMeters((gx+0.5)/7,(gy+0.5)/5);
+    if(Number.isFinite(d)&&d>0&&d<30)samples.push(d);
+   }catch(e){}
+  }
+  samples.sort((a,b)=>a-b);
+  const median=samples.length?samples[Math.floor(samples.length/2)]:null;
+  const min=samples.length?samples[0]:null,max=samples.length?samples[samples.length-1]:null;
+  $('center').textContent=Number.isFinite(centre)&&centre>0?fmt(centre)+' m':'Geen geldige waarde op exact midden';
+  $('valid').textContent=samples.length+' / 35';
+  $('range').textContent=samples.length?fmt(min)+'–'+fmt(max)+' m':'—';
   if(t-lastSample>150){
-   log.push({t:Math.round(t),position:{x:p.x,y:p.y,z:p.z},orientation:{x:q.x,y:q.y,z:q.z,w:q.w},depthCenterMeters:Number.isFinite(centre)?centre:null,depthWidth:depthInfo.width,depthHeight:depthInfo.height,depthUsage:session.depthUsage||null});
+   log.push({t:Math.round(t),position:{x:p.x,y:p.y,z:p.z},orientation:{x:q.x,y:q.y,z:q.z,w:q.w},depthCenterMeters:Number.isFinite(centre)&&centre>0?centre:null,depthSampleCount:samples.length,depthSampleMedianMeters:median,depthSampleMinMeters:min,depthSampleMaxMeters:max,depthWidth:depthInfo.width,depthHeight:depthInfo.height,rawValueToMeters:depthInfo.rawValueToMeters,depthUsage:session.depthUsage||null});
    lastSample=t;
   }
  }else{
