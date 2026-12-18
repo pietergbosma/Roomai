@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#10172b"><title>RoomAI · AR point cloud overlay 02</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1120;--panel:#131e33;--line:#2c3b59;--text:#edf2ff;--muted:#a6b3ca;--accent:#8d9dff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px system-ui,-apple-system,Segoe UI,sans-serif}header{padding:18px 20px;background:#10172b;border-bottom:1px solid var(--line);font-weight:800;font-size:19px}main{max-width:850px;margin:auto;padding:16px;display:grid;gap:14px}.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px}h2{font-size:18px;margin:0 0 12px}.muted{color:var(--muted);font-size:14px;line-height:1.55}button{display:block;width:100%;padding:14px;border:1px solid var(--line);border-radius:12px;background:#202d49;color:var(--text);font-weight:750;font-size:16px;margin:9px 0}button.primary{background:var(--accent);color:#111a30;border-color:var(--accent)}button:disabled{opacity:.42}.status{padding:12px;border-radius:10px;background:#10271f;color:#a6f1d2;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:12px}.status.warn{background:#2a2111;color:#ffe0a0}.status.error{background:#30191e;color:#ffc0c8}.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.metric{padding:10px;background:#0d1628;border:1px solid var(--line);border-radius:10px}.metric small{display:block;color:var(--muted);font-size:12px}.metric strong{display:block;font-size:15px;margin-top:4px;overflow-wrap:anywhere}.note{border-left:3px solid #8797f5;padding:8px 11px;background:#192641;border-radius:4px;font-size:13px;color:#c5d0e7;line-height:1.5}.control{padding:9px 0;color:var(--muted);font-size:14px}.control input{width:100%;accent-color:#8d9dff;margin-top:9px}a{color:#b8c3ff}@media(max-width:480px){.grid{grid-template-columns:1fr 1fr}}
+</style></head><body>
+<header>RoomAI / AR-puntenwolk-overlay · test 02</header><main>
+<section class="card"><h2>Wat gaan we testen?</h2><p class="muted">Deze versie verzamelt echte dieptepunten in AR-wereldcoördinaten en tekent ze daarna als een transparante 3D-overlay over het camerabeeld. Je kunt tijdens dezelfde AR-sessie stoppen met scannen, rondlopen en controleren of de opgeslagen punten op hun plek blijven.</p><div class="note">Belangrijk: de overlay gebruikt dezelfde actieve AR-sessie en wereldtracking. Er is nog geen loop-closure, relocalisatie na een nieuwe sessie of occlusie door echte objecten. De puntenwolk is dus een meetvisualisatie, geen afgewerkte mesh.</div></section>
+<section class="card"><h2>1 · Start AR en verzamel punten</h2><p class="muted">Gebruik Chrome op Android. Sta cameratoegang toe. Beweeg rustig door de kamer en richt op muren, vloer en meubels. Verzamel ongeveer 20–40 seconden aan diepteframes.</p><button class="primary" id="start">Start AR-sessie en scan</button><button id="stopScan" disabled>Stop scannen · overlay actief houden</button><button id="end" disabled>Beëindig AR-sessie</button><div class="status" id="status">Nog niet gestart.</div></section>
+<section class="card"><h2>2 · AR-overlay</h2><p class="muted">Na het stoppen van de scan blijft de puntenwolk in dezelfde AR-sessie staan. Loop nu om de bank heen of verander je kijkhoek.</p><button id="toggle" disabled>Overlay tonen / verbergen</button><div class="control">Transparantie overlay <strong id="opacityValue">85%</strong><input id="opacity" type="range" min="10" max="100" value="85"></div><div class="control">Puntgrootte <strong id="sizeValue">5 px</strong><input id="pointSize" type="range" min="1" max="12" value="5"></div><button id="clear" disabled>Wis puntenwolk</button><div class="note">Deze versie voegt punten alleen toe als er nog geen punt binnen hetzelfde 4 cm rastervak bestaat. Dat vermindert de herhaalde rasterpatronen uit de vorige test. De cameraweergave blijft de echte achtergrond; de app tekent alleen de virtuele punten eroverheen.</div></section>
+<section class="card"><h2>3 · Scaninformatie</h2><div class="grid">
+<div class="metric"><small>AR-frames</small><strong id="frames">0</strong></div><div class="metric"><small>Diepteframes</small><strong id="captures">0</strong></div>
+<div class="metric"><small>3D-punten</small><strong id="points">0</strong></div><div class="metric"><small>Dieptekaart</small><strong id="resolution">—</strong></div>
+<div class="metric"><small>Breedte X</small><strong id="extentX">—</strong></div><div class="metric"><small>Diepte Z</small><strong id="extentZ">—</strong></div></div>
+<button id="download" disabled>Download puntenwolk (PLY)</button><div class="status" id="quality">Wacht op scan.</div></section>
+</main><canvas id="gl" style="position:fixed;inset:0;width:100vw;height:100dvh;pointer-events:none;z-index:-1"></canvas>
+<script>
+const $=id=>document.getElementById(id);
+let session=null,space=null,gl=null,layer=null,program=null,buffer=null,posLoc=null,mvpLoc=null,colorLoc=null,sizeLoc=null,alphaLoc=null;
+let frameCount=0,captures=0,points=[],voxelKeys=new Set(),lastCapture=0,scanActive=false,overlayVisible=true,raf=null,opacity=.78,pointSize=3;\nconst VOXEL_SIZE=.04, MAX_POINTS=90000;
+const fmt=n=>Number.isFinite(n)?n.toFixed(2):'—';
+function status(msg,kind=''){ $('status').textContent=msg;$('status').className='status '+kind; }
+function invert4(m){
+ const a=Array.from({length:4},(_,r)=>[m[r],m[4+r],m[8+r],m[12+r],r===0?1:0,r===1?1:0,r===2?1:0,r===3?1:0]);
+ for(let c=0;c<4;c++){let p=c;for(let r=c+1;r<4;r++)if(Math.abs(a[r][c])>Math.abs(a[p][c]))p=r;if(Math.abs(a[p][c])<1e-12)return null;[a[c],a[p]]=[a[p],a[c]];let d=a[c][c];for(let j=0;j<8;j++)a[c][j]/=d;for(let r=0;r<4;r++)if(r!==c){let f=a[r][c];for(let j=0;j<8;j++)a[r][j]-=f*a[c][j];}}
+ const out=new Float32Array(16);for(let r=0;r<4;r++)for(let c=0;c<4;c++)out[c*4+r]=a[r][4+c];return out;
+}
+function mul4(m,v){return [m[0]*v[0]+m[4]*v[1]+m[8]*v[2]+m[12]*v[3],m[1]*v[0]+m[5]*v[1]+m[9]*v[2]+m[13]*v[3],m[2]*v[0]+m[6]*v[1]+m[10]*v[2]+m[14]*v[3],m[3]*v[0]+m[7]*v[1]+m[11]*v[2]+m[15]*v[3]];}
+function multiply(a,b){const o=new Float32Array(16);for(let c=0;c<4;c++)for(let r=0;r<4;r++)o[c*4+r]=a[r]*b[c*4]+a[4+r]*b[c*4+1]+a[8+r]*b[c*4+2]+a[12+r]*b[c*4+3];return o;}
+function reconstruct(u,v,d,invProj,cameraWorld){
+ const q=mul4(invProj,[2*u-1,1-2*v,-1,1]);if(!Number.isFinite(q[3])||Math.abs(q[3])<1e-8)return null;
+ const x=q[0]/q[3],y=q[1]/q[3],z=q[2]/q[3];if(z>=-1e-8)return null;
+ const k=d/-z,cam=[x*k,y*k,-d,1],w=mul4(cameraWorld,cam);if(!w.every(Number.isFinite))return null;return [w[0],w[1],w[2]];
+}
+function shader(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));return s;}
+function initGL(){
+ const canvas=$('gl');gl=canvas.getContext('webgl',{xrCompatible:true,alpha:true,antialias:false,depth:true});if(!gl)throw new Error('WebGL niet beschikbaar');return gl.makeXRCompatible().then(()=>{
+ const vs=shader(gl.VERTEX_SHADER,'attribute vec3 aPosition; uniform mat4 uMvp; uniform float uPointSize; void main(){gl_Position=uMvp*vec4(aPosition,1.0);gl_PointSize=uPointSize;}');
+ const fs=shader(gl.FRAGMENT_SHADER,'precision mediump float; uniform vec4 uColor; uniform float uAlpha; void main(){vec2 p=gl_PointCoord-vec2(0.5);if(dot(p,p)>0.25)discard;gl_FragColor=vec4(uColor.rgb,uColor.a*uAlpha);}');
+ program=gl.createProgram();gl.attachShader(program,vs);gl.attachShader(program,fs);gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(program));
+ posLoc=gl.getAttribLocation(program,'aPosition');mvpLoc=gl.getUniformLocation(program,'uMvp');sizeLoc=gl.getUniformLocation(program,'uPointSize');colorLoc=gl.getUniformLocation(program,'uColor');alphaLoc=gl.getUniformLocation(program,'uAlpha');buffer=gl.createBuffer();
+ });
+}
+function refreshBuffer(){if(!gl||!buffer)return;const data=new Float32Array(points.length*3);for(let i=0;i<points.length;i++){data[i*3]=points[i][0];data[i*3+1]=points[i][1];data[i*3+2]=points[i][2];}gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW);$('points').textContent=points.length;$('download').disabled=!points.length;$('toggle').disabled=!points.length;$('clear').disabled=!points.length;updateExtents();}
+function updateExtents(){if(!points.length){$('extentX').textContent='—';$('extentZ').textContent='—';return;}let ax=Infinity,bx=-Infinity,az=Infinity,bz=-Infinity;for(const p of points){ax=Math.min(ax,p[0]);bx=Math.max(bx,p[0]);az=Math.min(az,p[2]);bz=Math.max(bz,p[2]);}$('extentX').textContent=fmt(bx-ax)+' m';$('extentZ').textContent=fmt(bz-az)+' m';}
+function drawOverlay(pose){
+ if(!overlayVisible||!points.length||!program)return;
+ gl.useProgram(program);gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.enableVertexAttribArray(posLoc);gl.vertexAttribPointer(posLoc,3,gl.FLOAT,false,0,0);
+ gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.enable(gl.DEPTH_TEST);gl.depthMask(true);
+ gl.uniform1f(sizeLoc,pointSize);gl.uniform4f(colorLoc,.62,.68,1,1);gl.uniform1f(alphaLoc,opacity);
+ for(const view of pose.views){const vp=view.transform.matrix,viewInv=invert4(vp);if(!viewInv)continue;const mvp=multiply(view.projectionMatrix,viewInv);const v=layer.getViewport(view);if(!v)continue;gl.viewport(v.x,v.y,v.width,v.height);gl.uniformMatrix4fv(mvpLoc,false,mvp);gl.drawArrays(gl.POINTS,0,points.length);}
+}
+function onFrame(t,frame){
+ if(!session)return;raf=session.requestAnimationFrame(onFrame);const pose=frame.getViewerPose(space);if(!pose)return;frameCount++;$('frames').textContent=frameCount;
+ if(scanActive&&t-lastCapture>400){const view=pose.views[0];let depth=null;try{depth=frame.getDepthInformation(view);}catch(e){}
+  if(depth){const inv=invert4(view.projectionMatrix);if(inv){const cols=30,rows=20;let added=0;for(let gy=0;gy<rows;gy++)for(let gx=0;gx<cols;gx++){const u=(gx+.5)/cols,v=(gy+.5)/rows;let d=NaN;try{d=depth.getDepthInMeters(u,v);}catch(e){}if(!Number.isFinite(d)||d<.2||d>8)continue;const p=reconstruct(u,v,d,inv,view.transform.matrix);if(p&&points.length<MAX_POINTS){const key=Math.floor(p[0]/VOXEL_SIZE)+','+Math.floor(p[1]/VOXEL_SIZE)+','+Math.floor(p[2]/VOXEL_SIZE);if(!voxelKeys.has(key)){voxelKeys.add(key);points.push(p);added++;}}}
+    captures++;lastCapture=t;$('captures').textContent=captures;$('resolution').textContent=depth.width+' × '+depth.height;if(points.length>140000)points=points.slice(-110000);refreshBuffer();$('quality').textContent='Scan actief · '+added+' nieuwe unieke punten (4 cm voxel-filter).';}}
+ }
+ gl.bindFramebuffer(gl.FRAMEBUFFER,layer.framebuffer);gl.clearColor(0,0,0,0);gl.clearDepth(1);gl.clear(gl.DEPTH_BUFFER_BIT|gl.COLOR_BUFFER_BIT);drawOverlay(pose);
+}
+async function start(){
+ if(!navigator.xr){status('WebXR ontbreekt. Open deze pagina in Chrome op Android.','error');return;}
+ $('start').disabled=true;status('AR-sessie aanvragen…');
+ try{await initGL();const init={requiredFeatures:['local'],optionalFeatures:['depth-sensing'],depthSensing:{usagePreference:['cpu-optimized'],dataFormatPreference:['luminance-alpha','float32']}};
+ session=await navigator.xr.requestSession('immersive-ar',init);layer=new XRWebGLLayer(session,gl,{alpha:true,depth:true,stencil:false,antialias:false});session.updateRenderState({baseLayer:layer});space=await session.requestReferenceSpace('local');
+ points=[];voxelKeys.clear();frameCount=0;captures=0;lastCapture=0;scanActive=true;overlayVisible=true;refreshBuffer();$('frames').textContent='0';$('captures').textContent='0';$('resolution').textContent='—';$('stopScan').disabled=false;$('end').disabled=false;$('toggle').disabled=true;$('clear').disabled=true;status('AR actief. Scan loopt. Beweeg langzaam door de kamer.');
+ session.addEventListener('end',()=>{session=null;scanActive=false;raf=null;$('start').disabled=false;$('stopScan').disabled=true;$('end').disabled=true;status('AR-sessie beëindigd. '+points.length+' punten zijn in deze pagina beschikbaar.');});
+ session.requestAnimationFrame(onFrame);
+ }catch(e){if(session){try{await session.end();}catch(_){}}session=null;$('start').disabled=false;status('AR-start mislukt: '+(e.message||e),'error');}
+}
+$('start').addEventListener('click',start);
+$('stopScan').addEventListener('click',()=>{scanActive=false;$('stopScan').disabled=true;$('quality').textContent='Scan gestopt. De AR-sessie blijft actief; loop nu rond om de overlay vanuit andere hoeken te controleren.';status('Scannen gestopt · AR-tracking blijft actief. De puntenwolk wordt over het camerabeeld getekend.');});
+$('end').addEventListener('click',async()=>{if(session)await session.end();});
+$('toggle').addEventListener('click',()=>{overlayVisible=!overlayVisible;status(overlayVisible?'Overlay zichtbaar.':'Overlay verborgen.');});
+$('clear').addEventListener('click',()=>{points=[];voxelKeys.clear();refreshBuffer();status('Puntenwolk gewist. AR-sessie blijft actief.');});
+$('opacity').addEventListener('input',e=>{opacity=Number(e.target.value)/100;$('opacityValue').textContent=e.target.value+'%';});
+$('pointSize').addEventListener('input',e=>{pointSize=Number(e.target.value);$('sizeValue').textContent=pointSize+' px';});
+$('download').addEventListener('click',()=>{const header='ply\nformat ascii 1.0\ncomment RoomAI WebXR AR world coordinates; units meters\nelement vertex '+points.length+'\nproperty float x\nproperty float y\nproperty float z\nend_header\n';const body=points.map(p=>p.map(v=>v.toFixed(5)).join(' ')).join('\n');const blob=new Blob([header+body+'\n'],{type:'application/octet-stream'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='roomai-ar-overlay-pointcloud.ply';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);});
+</script></body></html>
