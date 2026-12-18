@@ -41,7 +41,7 @@ async function start(){
  if(!navigator.xr)return;
  $('start').disabled=true;status('live','AR-sessie en sensortoegang aanvragen…');
  try{
-  const init={requiredFeatures:['local'],optionalFeatures:['hit-test','depth-sensing'],depthSensing:{usagePreference:['cpu-optimized','gpu-optimized'],formatPreference:['luminance-alpha','float32']}};
+  const init={requiredFeatures:['local'],optionalFeatures:['hit-test','depth-sensing'],depthSensing:{usagePreference:['cpu-optimized','gpu-optimized'],dataFormatPreference:['luminance-alpha','float32']}};
   session=await navigator.xr.requestSession('immersive-ar',init);
   const canvas=$('gl');gl=canvas.getContext('webgl',{xrCompatible:true,alpha:true,antialias:false});
   if(!gl)throw new Error('WebGL-context niet beschikbaar.');
