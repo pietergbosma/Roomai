@@ -83,8 +83,9 @@ $('run').addEventListener('click',async()=>{
     estimator=await pipeline('depth-estimation','onnx-community/depth-anything-v2-small',{device:'wasm',progress_callback});
    }
   }else status('Foto analyseren…');
-  const img=$('photo');
-  const result=await estimator(img);
+  // Transformers.js verwacht een URL of RawImage, geen HTMLImageElement.
+  // De lokale blob-URL houdt de foto op het toestel.
+  const result=await estimator(photoUrl);
   if(!result?.depth?.data)throw new Error('Het model heeft geen depth map teruggegeven.');
   drawDepth(result.depth);
   const dims=result.predicted_depth?.dims||[];
