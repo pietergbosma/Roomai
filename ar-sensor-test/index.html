@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#10172b"><title>RoomAI · AR sensor test</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1120;--panel:#131e33;--line:#2c3b59;--text:#edf2ff;--muted:#a6b3ca;--accent:#8d9dff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px system-ui,-apple-system,Segoe UI,sans-serif}header{padding:18px 20px;background:#10172b;border-bottom:1px solid var(--line);font-weight:800;font-size:19px}main{max-width:850px;margin:auto;padding:16px;display:grid;gap:14px}.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px}h2{font-size:18px;margin:0 0 12px}.muted{color:var(--muted);font-size:14px;line-height:1.55}button{display:block;width:100%;padding:14px;border:1px solid var(--line);border-radius:12px;background:#202d49;color:var(--text);font-weight:750;font-size:16px;margin:9px 0}button.primary{background:var(--accent);color:#111a30;border-color:var(--accent)}button:disabled{opacity:.45}.status{padding:12px;border-radius:10px;background:#10271f;color:#a6f1d2;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:12px}.status.warn{background:#2a2111;color:#ffe0a0}.status.error{background:#30191e;color:#ffc0c8}.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.metric{padding:10px;background:#0d1628;border:1px solid var(--line);border-radius:10px}.metric small{display:block;color:var(--muted);font-size:12px}.metric strong{display:block;font-size:15px;margin-top:4px;overflow-wrap:anywhere}.note{border-left:3px solid #8797f5;padding:8px 11px;background:#192641;border-radius:4px;font-size:13px;color:#c5d0e7;line-height:1.5}canvas{display:none}@media(max-width:480px){.grid{grid-template-columns:1fr 1fr}}
+</style></head><body>
+<header>RoomAI / AR + sensordata · browser test 01</header><main>
+<section class="card"><h2>1 · Controleer browser en toestel</h2><div class="grid">
+<div class="metric"><small>WebXR beschikbaar</small><strong id="xr">Controleren…</strong></div>
+<div class="metric"><small>Immersive AR</small><strong id="ar">Controleren…</strong></div>
+<div class="metric"><small>Browser</small><strong id="browser">—</strong></div>
+<div class="metric"><small>Scherm / context</small><strong id="secure">—</strong></div></div>
+<div class="status" id="support">Compatibiliteit controleren…</div></section>
+<section class="card"><h2>2 · Start AR-sensoren</h2><p class="muted">Richt de camera rustig op je woonkamer en beweeg langzaam. De browser vraagt toestemming voor cameratracking en ruimtelijke gegevens. Als het toestel dit ondersteunt, lezen we camerastandpunt, rotatie en echte dieptemetingen uit.</p>
+<button class="primary" id="start">Start AR-sensor test</button><button id="stop" disabled>Stop en download sensordata</button><div class="status" id="live">Nog geen AR-sessie gestart.</div></section>
+<section class="card"><h2>3 · Live meetwaarden</h2><div class="grid">
+<div class="metric"><small>Frames ontvangen</small><strong id="frames">0</strong></div>
+<div class="metric"><small>Dieptesensor</small><strong id="depth">Niet actief</strong></div>
+<div class="metric"><small>Camera X / Y / Z</small><strong id="position">—</strong></div>
+<div class="metric"><small>Rotatie (quaternion)</small><strong id="rotation">—</strong></div>
+<div class="metric"><small>Diepte midden</small><strong id="center">—</strong></div>
+<div class="metric"><small>Dieptekaart resolutie</small><strong id="resolution">—</strong></div></div>
+<p class="muted">De browser levert de pose via WebXR. Als depth-sensing beschikbaar is, bevat de dieptekaart afstanden in meters. Dit is echte sensorinformatie, geen door DA3 geschatte relatieve diepte.</p></section>
+<section class="card"><h2>4 · Wat deze test bewijst</h2><div class="note">Deze eerste versie controleert alleen welke AR-sensoren jouw browser werkelijk beschikbaar stelt en verzamelt tijdgestempelde camer poses plus dieptemetingen. Er wordt nog geen 3D-model gemaakt. De volgende stap is die meetgegevens omzetten naar 3D-punten en opeenvolgende frames ruimtelijk samenvoegen.</div></section>
+</main><canvas id="gl"></canvas>
+<script>
+const $=id=>document.getElementById(id);let session=null,space=null,gl=null,layer=null,frameCount=0,depthSeen=false,log=[],lastSample=0,raf=null;
+const fmt=n=>Number.isFinite(n)?n.toFixed(3):'—';
+function status(id,msg,kind=''){ $(id).textContent=msg;$(id).className='status '+kind; }
+$('browser').textContent=navigator.userAgent.match(/(Chrome|SamsungBrowser|Firefox)\/[\d.]+/)?.[0]||'Mobiele browser';
+$('secure').textContent=(isSecureContext?'HTTPS / secure':'Geen secure context')+' · '+innerWidth+'×'+innerHeight;
+async function check(){
+ if(!navigator.xr){$('xr').textContent='Niet beschikbaar';$('ar').textContent='Niet beschikbaar';status('support','Deze browser biedt navigator.xr niet aan. Open de link in Chrome voor Android, niet in een ingebouwde browser.','error');return;}
+ $('xr').textContent='Beschikbaar';
+ try{const ok=await navigator.xr.isSessionSupported('immersive-ar');$('ar').textContent=ok?'Ondersteund':'Niet ondersteund';status('support',ok?'WebXR immersive-ar is beschikbaar. Start de AR-sensor test om te controleren of ook diepte wordt aangeboden.':'WebXR is aanwezig, maar immersive-ar wordt op dit moment niet ondersteund. Controleer Chrome, Google Play Services for AR en toestelcompatibiliteit.','warn');}
+ catch(e){$('ar').textContent='Controlefout';status('support','AR-controle mislukt: '+e.message,'error');}
+}
+check();
+function stopLoop(){if(raf!==null){cancelAnimationFrame(raf);raf=null;}}
+async function start(){
+ if(!navigator.xr)return;
+ $('start').disabled=true;status('live','AR-sessie en sensortoegang aanvragen…');
+ try{
+  const init={requiredFeatures:['local'],optionalFeatures:['hit-test','depth-sensing'],depthSensing:{usagePreference:['cpu-optimized','gpu-optimized'],formatPreference:['luminance-alpha','float32']}};
+  session=await navigator.xr.requestSession('immersive-ar',init);
+  const canvas=$('gl');gl=canvas.getContext('webgl',{xrCompatible:true,alpha:true,antialias:false});
+  if(!gl)throw new Error('WebGL-context niet beschikbaar.');
+  await gl.makeXRCompatible();
+  layer=new XRWebGLLayer(session,gl);session.updateRenderState({baseLayer:layer});
+  space=await session.requestReferenceSpace('local');
+  frameCount=0;depthSeen=false;log=[];lastSample=0;
+  $('stop').disabled=false;
+  status('live','AR actief. Beweeg langzaam door de kamer. Houd de telefoon stabiel en richt op muren, vloer en meubels.');
+  session.addEventListener('end',()=>{stopLoop();session=null;$('start').disabled=false;$('stop').disabled=true;status('live','AR-sessie beëindigd. '+frameCount+' frames verzameld.');});
+  session.requestAnimationFrame(onFrame);
+ }catch(e){session=null;$('start').disabled=false;$('stop').disabled=true;status('live','AR-start mislukt: '+(e.message||e),'error');}
+}
+function onFrame(t,frame){
+ if(!session)return;
+ raf=session.requestAnimationFrame(onFrame);
+ const pose=frame.getViewerPose(space);if(!pose)return;
+ frameCount++;$('frames').textContent=String(frameCount);
+ const view=pose.views[0],p=pose.transform.position,q=pose.transform.orientation;
+ $('position').textContent=[p.x,p.y,p.z].map(fmt).join(' / ')+' m';
+ $('rotation').textContent=[q.x,q.y,q.z,q.w].map(fmt).join(' / ');
+ let depthInfo=null;
+ try{if(typeof frame.getDepthInformation==='function')depthInfo=frame.getDepthInformation(view);}catch(e){}
+ if(depthInfo){
+  depthSeen=true;$('depth').textContent='Actief · '+(session.depthUsage||'beschikbaar');
+  $('resolution').textContent=depthInfo.width+' × '+depthInfo.height;
+  let centre=null;
+  try{centre=depthInfo.getDepthInMeters(Math.floor(depthInfo.width/2),Math.floor(depthInfo.height/2));}catch(e){}
+  $('center').textContent=Number.isFinite(centre)?fmt(centre)+' m':'Geen geldige waarde';
+  if(t-lastSample>150){
+   log.push({t:Math.round(t),position:{x:p.x,y:p.y,z:p.z},orientation:{x:q.x,y:q.y,z:q.z,w:q.w},depthCenterMeters:Number.isFinite(centre)?centre:null,depthWidth:depthInfo.width,depthHeight:depthInfo.height,depthUsage:session.depthUsage||null});
+   lastSample=t;
+  }
+ }else{
+  $('depth').textContent='Niet beschikbaar';
+  $('center').textContent='—';$('resolution').textContent='—';
+  if(t-lastSample>150){log.push({t:Math.round(t),position:{x:p.x,y:p.y,z:p.z},orientation:{x:q.x,y:q.y,z:q.z,w:q.w},depthCenterMeters:null});lastSample=t;}
+ }
+ if(frameCount===1&&!depthSeen)status('live','AR-tracking actief. Dieptekaart nog niet beschikbaar; we blijven controleren of de browser die later levert.','warn');
+ gl.bindFramebuffer(gl.FRAMEBUFFER,layer.framebuffer);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+}
+$('start').addEventListener('click',start);
+$('stop').addEventListener('click',async()=>{
+ const payload={app:'RoomAI AR sensor test 01',capturedAt:new Date().toISOString(),userAgent:navigator.userAgent,frameCount,depthSensorSeen:depthSeen,samples:log};
+ const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='roomai-ar-sensor-log.json';a.click();URL.revokeObjectURL(url);
+ if(session)await session.end();
+});
+</script></body></html>
