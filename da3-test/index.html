@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#10172b"><title>RoomAI · DA3 browser test</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1120;--panel:#131e33;--line:#2c3b59;--text:#edf2ff;--muted:#a6b3ca;--accent:#8d9dff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px system-ui,-apple-system,Segoe UI,sans-serif}
+header{padding:18px 20px;background:#10172b;border-bottom:1px solid var(--line);font-weight:800;font-size:19px}
+main{max-width:920px;margin:auto;padding:16px;display:grid;gap:14px}.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px}
+h2{font-size:18px;margin:0 0 12px}.muted{color:var(--muted);font-size:14px;line-height:1.55}
+button,.pick{display:block;width:100%;padding:14px;border:1px solid var(--line);border-radius:12px;background:#202d49;color:var(--text);font-weight:750;font-size:16px;text-align:center}
+button.primary{background:var(--accent);color:#111a30;border-color:var(--accent)}button:disabled{opacity:.45}
+input[type=file]{display:none}.pick{border-style:dashed;border-color:#8294d4;margin-bottom:12px}
+.preview{display:grid;grid-template-columns:1fr 1fr;gap:10px}.preview figure{margin:0;min-width:0}.preview img,.preview canvas{width:100%;height:auto;display:block;border-radius:10px;background:#080e1a;min-height:120px;object-fit:contain}.preview figcaption{font-size:12px;color:var(--muted);margin:7px 0}
+.status{padding:12px;border-radius:10px;background:#10271f;color:#a6f1d2;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:12px}
+.status.warn{background:#2a2111;color:#ffe0a0}.status.error{background:#30191e;color:#ffc0c8}
+.note{border-left:3px solid #8797f5;padding:8px 11px;background:#192641;border-radius:4px;font-size:13px;color:#c5d0e7;line-height:1.5}
+small{color:var(--muted)}
+@media(max-width:520px){.preview{grid-template-columns:1fr}}
+</style></head>
+<body>
+<header>RoomAI / Depth Anything 3 · browser test</header>
+<main>
+<section class="card">
+<h2>1 · Kies één woonkamerfoto</h2>
+<label class="pick" for="file">＋ Kies foto uit galerij</label><input id="file" type="file" accept="image/*">
+<div class="preview">
+ <figure><figcaption>Originele foto</figcaption><img id="photo" alt="Gekozen foto"></figure>
+ <figure><figcaption>DA3 diepte-uitvoer</figcaption><canvas id="depth"></canvas></figure>
+</div>
+<p class="muted">Deze test gebruikt een DA3-Small ONNX-export die geschikt is gemaakt voor Transformers.js. Het model wordt vanaf Hugging Face geladen; de foto zelf blijft lokaal in je browser.</p>
+</section>
+<section class="card">
+<h2>2 · Laad DA3-Small en voer de test uit</h2>
+<button class="primary" id="run" disabled>Laad DA3-Small en bereken diepte</button>
+<div class="status" id="status">Kies eerst een foto. Model: en970/depth-anything-v3-small-onnx.</div>
+</section>
+<section class="card">
+<h2>3 · Wat deze test wel en niet bewijst</h2>
+<div class="note"><b>Belangrijk:</b> DA3-Small schat diepte en camerastandpunten, maar is niet de metrische DA3-variant. Deze browser-export test hier eerst alleen de diepte-uitvoer voor één foto. We testen dus nog geen multi-view samenvoeging, SLAM of afstanden in centimeters.</div>
+<p class="muted">Als deze stap stabiel werkt, bouwen we daarna een aparte multi-foto-test. Voor echte metrische diepte onderzoeken we de DA3Metric-variant; voor meerdere beelden gebruiken we de volledige DA3-pipeline met camer poses. Die functies mogen we niet afleiden uit alleen een geslaagde dieptekaart.</p>
+</section>
+</main>
+<script type="module">
+import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2';
+const $=id=>document.getElementById(id);
+const MODEL='en970/depth-anything-v3-small-onnx';
+let photoUrl=null, pipe=null, busy=false;
+env.allowLocalModels=false; env.useBrowserCache=true;
+env.backends.onnx.wasm.numThreads=1;
+function status(msg,kind=''){ $('status').textContent=msg; $('status').className='status '+kind; }
+$('file').addEventListener('change',e=>{
+ const f=e.target.files?.[0];if(!f)return;
+ if(photoUrl)URL.revokeObjectURL(photoUrl);
+ photoUrl=URL.createObjectURL(f);$('photo').src=photoUrl;
+ const c=$('depth');c.width=0;c.height=0;
+ $('run').disabled=false;
+ status('Foto klaar. Druk op de knop om DA3-Small te laden en te testen.');
+});
+function renderDepth(depth){
+ const data=depth?.data,w=depth?.width,h=depth?.height;
+ if(!data||!w||!h)throw new Error('Geen geldige dieptekaart ontvangen. Uitvoerstructuur: '+JSON.stringify(Object.keys(depth||{})));
+ let min=Infinity,max=-Infinity;
+ for(let i=0;i<data.length;i++){const v=Number(data[i]);if(Number.isFinite(v)){min=Math.min(min,v);max=Math.max(max,v);}}
+ if(!Number.isFinite(min)||!Number.isFinite(max)||max<=min)throw new Error('Diepte-uitvoer bevat geen bruikbaar bereik.');
+ const c=$('depth'),ctx=c.getContext('2d');c.width=w;c.height=h;
+ const im=ctx.createImageData(w,h);
+ for(let i=0;i<data.length;i++){let v=(Number(data[i])-min)/(max-min);let j=i*4;let g=Math.max(0,Math.min(255,Math.round(v*255)));im.data[j]=g;im.data[j+1]=g;im.data[j+2]=g;im.data[j+3]=255;}
+ ctx.putImageData(im,0,0);
+ return {w,h,min,max};
+}
+$('run').addEventListener('click',async()=>{
+ if(busy||!photoUrl)return;busy=true;$('run').disabled=true;
+ const started=performance.now();
+ try{
+  if(!pipe){
+   let last='';
+   const progress_callback=p=>{
+    const f=p.file||p.name||p.status||'modelbestanden';
+    const loaded=p.loaded!=null?Math.round(p.loaded/1048576):null;
+    const total=p.total!=null?Math.round(p.total/1048576):null;
+    const line=loaded!==null?f+': '+loaded+(total!==null?' / '+total:'')+' MB':String(f);
+    if(line!==last){status('DA3-Small downloaden/laden…\n'+line+'\nDe eerste download kan even duren.');last=line;}
+   };
+   let device=(navigator.gpu&&window.isSecureContext)?'webgpu':'wasm';
+   status('DA3-Small initialiseren via '+device.toUpperCase()+'…');
+   try{
+    pipe=await pipeline('depth-estimation',MODEL,{device,progress_callback});
+   }catch(first){
+    if(device!=='webgpu')throw first;
+    status('WebGPU kon niet initialiseren. Automatisch opnieuw proberen via WASM/CPU…','warn');
+    pipe=await pipeline('depth-estimation',MODEL,{device:'wasm',progress_callback});
+    device='wasm';
+   }
+   $('run').dataset.device=device;
+  }
+  status('Model geladen. Foto wordt geanalyseerd…');
+  const result=await pipe(photoUrl);
+  const out=renderDepth(result.depth);
+  const seconds=((performance.now()-started)/1000).toFixed(1);
+  status('DA3-Small werkt!\nDieptekaart: '+out.w+' × '+out.h+' pixels\nVerwerking inclusief eventuele modeldownload: '+seconds+' seconden\nRuntime: '+($('run').dataset.device||'browser')+'\nDit is een relatieve diepte-uitvoer, geen centimeters.','');
+ }catch(err){
+  console.error(err);
+  status('DA3-test mislukt: '+(err?.message||String(err))+'\n\nTechnische fout is hierboven volledig weergegeven. Maak hiervan een screenshot.','error');
+ }finally{busy=false;$('run').disabled=!photoUrl;}
+});
+</script>
+</body></html>
