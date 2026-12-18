@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#10172b"><title>RoomAI · Depth estimation test</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1120;--panel:#131e33;--line:#2c3b59;--text:#edf2ff;--muted:#a6b3ca;--accent:#8d9dff;--green:#79dfbd}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px system-ui,-apple-system,Segoe UI,sans-serif}
+header{padding:18px 20px;background:#10172b;border-bottom:1px solid var(--line);font-weight:800;font-size:20px}
+main{max-width:900px;margin:auto;padding:16px;display:grid;gap:14px}.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px}
+h2{font-size:18px;margin:0 0 12px}.muted{color:var(--muted);font-size:14px;line-height:1.55}
+button,.pick{display:block;width:100%;padding:14px;border:1px solid var(--line);border-radius:12px;background:#202d49;color:var(--text);font-weight:750;font-size:16px;text-align:center}
+button.primary{background:var(--accent);color:#111a30;border-color:var(--accent)}button:disabled{opacity:.45}
+input[type=file]{display:none}.pick{border-style:dashed;border-color:#8294d4;margin-bottom:10px}
+.status{padding:12px;border-radius:10px;background:#10271f;color:#a6f1d2;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:12px}
+.status.warn{background:#2a2111;color:#ffe0a0}.status.error{background:#30191e;color:#ffc0c8}
+.preview{display:grid;grid-template-columns:1fr 1fr;gap:10px}.preview figure{margin:0;min-width:0}.preview img,.preview canvas{width:100%;height:auto;display:block;border-radius:10px;background:#080e1a;min-height:120px;object-fit:contain}.preview figcaption{font-size:12px;color:var(--muted);margin:7px 0}
+@media(max-width:520px){.preview{grid-template-columns:1fr}}
+</style></head>
+<body>
+<header>RoomAI / Depth estimation test</header>
+<main>
+<section class="card">
+<h2>1 · Kies een foto</h2>
+<label class="pick" for="file">＋ Kies woonkamerfoto</label><input id="file" type="file" accept="image/*">
+<div class="preview"><figure><figcaption>Originele foto</figcaption><img id="photo" alt="Gekozen foto"></figure><figure><figcaption>Depth map (diepte)</figcaption><canvas id="depth"></canvas></figure></div>
+<p class="muted">Deze test schat diepte per pixel uit één gewone foto. De foto wordt lokaal in je browser verwerkt en niet naar onze server gestuurd. De eerste keer moeten de modelbestanden worden gedownload en dat kan even duren.</p>
+</section>
+<section class="card">
+<h2>2 · Model laden en diepte berekenen</h2>
+<button class="primary" id="run" disabled>Laad model en bereken depth map</button>
+<div class="status" id="status">Kies eerst een foto. Model: Depth Anything V2 Small (ONNX via Transformers.js).</div>
+</section>
+<section class="card">
+<h2>Wat testen we?</h2>
+<p class="muted">Dit is een aparte, eenvoudige testapp. We gebruiken de officiële Transformers.js pipeline voor depth estimation met het ONNX-model <b>onnx-community/depth-anything-v2-small</b>. Eerst testen we of het model op je telefoon een dieptekaart kan maken. Dit is geen exacte afstandsmeting en nog geen 3D-scan.</p>
+</section>
+</main>
+<script type="module">
+import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2';
+const $=id=>document.getElementById(id);
+let photoUrl=null, estimator=null, busy=false;
+env.allowLocalModels=false;
+env.useBrowserCache=true;
+env.backends.onnx.wasm.numThreads=1;
+function status(message,kind=''){ $('status').textContent=message; $('status').className='status '+kind; }
+$('file').addEventListener('change',e=>{
+ const file=e.target.files?.[0]; if(!file)return;
+ if(photoUrl)URL.revokeObjectURL(photoUrl);
+ photoUrl=URL.createObjectURL(file);
+ $('photo').src=photoUrl; $('depth').width=0; $('depth').height=0;
+ $('run').disabled=false;
+ status('Foto geladen. Druk op de knop om het ONNX-model te laden en de diepte te berekenen.');
+});
+function drawDepth(raw){
+ const canvas=$('depth'),ctx=canvas.getContext('2d');
+ canvas.width=raw.width;canvas.height=raw.height;
+ const pixels=raw.data,im=ctx.createImageData(raw.width,raw.height);
+ for(let i=0;i<pixels.length;i++){const v=pixels[i],j=i*4;im.data[j]=v;im.data[j+1]=v;im.data[j+2]=v;im.data[j+3]=255;}
+ ctx.putImageData(im,0,0);
+}
+$('run').addEventListener('click',async()=>{
+ if(busy||!photoUrl)return;busy=true;$('run').disabled=true;
+ try{
+  if(!estimator){
+   status('Depth Anything V2 Small wordt geladen. De eerste download kan groot zijn en enkele minuten duren…');
+   let last='';
+   const progress_callback=p=>{
+    const file=p.file||p.name||'modelbestand';
+    const loaded=p.loaded!=null?Math.round(p.loaded/1024/1024):null;
+    const total=p.total!=null?Math.round(p.total/1024/1024):null;
+    const line=loaded!==null?(file+': '+loaded+(total!==null?' / '+total:'')+' MB'):(p.status||file);
+    if(line!==last){status('Model downloaden/laden…\n'+line);last=line;}
+   };
+   try{
+    status('Proberen met WebGPU…');
+    estimator=await pipeline('depth-estimation','onnx-community/depth-anything-v2-small',{device:'webgpu',progress_callback});
+    status('Model geladen via WebGPU. Foto analyseren…');
+   }catch(gpuError){
+    console.warn('WebGPU niet beschikbaar; terugvallen op WASM CPU',gpuError);
+    estimator=null;
+    status('WebGPU werkt niet op deze browser. Overschakelen naar WASM CPU…','warn');
+    estimator=await pipeline('depth-estimation','onnx-community/depth-anything-v2-small',{device:'wasm',progress_callback});
+   }
+  }else status('Foto analyseren…');
+  const img=$('photo');
+  const result=await estimator(img);
+  if(!result?.depth?.data)throw new Error('Het model heeft geen depth map teruggegeven.');
+  drawDepth(result.depth);
+  const dims=result.predicted_depth?.dims||[];
+  status('Gelukt! Dieptekaart gemaakt ('+result.depth.width+' × '+result.depth.height+').'+(dims.length?'\nModel-output: '+dims.join(' × '):'')+'\nUitvoering: '+(navigator.gpu?'WebGPU beschikbaar in browser':'WASM/CPU fallback mogelijk')+'.');
+ }catch(err){
+  console.error(err);
+  status('Test mislukt: '+(err?.message||String(err))+'\n\nControleer de internetverbinding en probeer opnieuw. Als dit opnieuw gebeurt, stuur een screenshot van deze volledige foutmelding.','error');
+ }finally{busy=false;$('run').disabled=!photoUrl;}
+});
+</script>
+</body></html>
