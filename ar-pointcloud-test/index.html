@@ -11,7 +11,7 @@
 <div class="metric"><small>AR-frames</small><strong id="frames">0</strong></div><div class="metric"><small>Diepteframes verwerkt</small><strong id="captures">0</strong></div>
 <div class="metric"><small>3D-punten</small><strong id="points">0</strong></div><div class="metric"><small>Dieptekaart</small><strong id="resolution">—</strong></div>
 <div class="metric"><small>Breedte X</small><strong id="extentX">—</strong></div><div class="metric"><small>Diepte Z</small><strong id="extentZ">—</strong></div></div>
-<p class="muted">Live bovenaanzicht (X/Z). De stippen zijn gereconstrueerde 3D-meetpunten, niet een foto.</p><canvas id="preview" class="preview" width="720" height="480"></canvas><div class="status" id="quality">Wacht op scan.</div></section>
+<p class="muted">Live bovenaanzicht (X/Z). De stippen zijn gereconstrueerde 3D-meetpunten, niet een foto.</p><canvas id="preview" class="preview" width="720" height="480"></canvas><div class="status" id="quality">Wacht op scan.</div><button id="downloadPly" disabled>Download 3D-puntenwolk (PLY)</button><button id="downloadJson" disabled>Download scan-data (JSON)</button><div class="muted">Downloads starten pas nadat je hierboven op een downloadknop tikt. Zo voorkomt Android/Chrome dat automatische downloads na het beëindigen van AR worden geblokkeerd.</div></section>
 <section class="card"><h2>4 · Export</h2><p class="muted">Na stoppen downloadt de browser een PLY-bestand (3D-puntenwolk, meters) en een JSON-bestand met scanmetadata. PLY kun je later openen in bijvoorbeeld CloudCompare of MeshLab.</p><div class="note">Belangrijk: WebXR-diepte is metrisch, maar de nauwkeurigheid is afhankelijk van ARCore-tracking en de kwaliteit van de dieptemeting. Dit prototype doet nog geen loop-closure, globale optimalisatie of mesh-reconstructie.</div></section>
 </main><canvas id="gl" style="display:none"></canvas>
 <script>
@@ -71,14 +71,14 @@ function exportScan(){
 }
 async function start(){
  if(!navigator.xr){status('live','WebXR ontbreekt in deze browser.','error');return;}
- $('start').disabled=true;points=[];frameCount=0;captures=0;lastCapture=0;updateStats();status('live','AR-sessie aanvragen…');
+ $('start').disabled=true;points=[];frameCount=0;captures=0;lastCapture=0;enableExports();updateStats();status('live','AR-sessie aanvragen…');
  try{
   const init={requiredFeatures:['local'],optionalFeatures:['depth-sensing'],depthSensing:{usagePreference:['cpu-optimized'],dataFormatPreference:['luminance-alpha','float32']}};
   session=await navigator.xr.requestSession('immersive-ar',init);
   const canvas=$('gl');gl=canvas.getContext('webgl',{xrCompatible:true,alpha:true,antialias:false});if(!gl)throw new Error('WebGL-context niet beschikbaar.');
   await gl.makeXRCompatible();layer=new XRWebGLLayer(session,gl);session.updateRenderState({baseLayer:layer});space=await session.requestReferenceSpace('local');
   $('stop').disabled=false;status('live','AR-scan actief. Beweeg langzaam door de kamer; richt ook op muren en vloer.');
-  session.addEventListener('end',()=>{if(raf!==null)cancelAnimationFrame(raf);raf=null;session=null;$('start').disabled=false;$('stop').disabled=true;status('live','AR-sessie beëindigd. '+points.length+' punten uit '+captures+' diepteframes.');updateStats();});
+  session.addEventListener('end',()=>{if(raf!==null)cancelAnimationFrame(raf);raf=null;session=null;$('start').disabled=false;$('stop').disabled=true;status('live','AR-sessie beëindigd. '+points.length+' punten uit '+captures+' diepteframes. Gebruik de downloadknoppen hieronder.');updateStats();enableExports();});
   session.requestAnimationFrame(onFrame);
  }catch(e){session=null;$('start').disabled=false;$('stop').disabled=true;status('live','AR-start mislukt: '+(e.message||e),'error');}
 }
@@ -105,5 +105,5 @@ function onFrame(t,frame){
  gl.bindFramebuffer(gl.FRAMEBUFFER,layer.framebuffer);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
 }
 $('start').addEventListener('click',start);
-$('stop').addEventListener('click',async()=>{if(session)await session.end();exportScan();});
+$('stop').addEventListener('click',async()=>{if(session)await session.end();else{enableExports();}});\n$('downloadPly').addEventListener('click',exportPly);\n$('downloadJson').addEventListener('click',exportJson);
 </script></body></html>
