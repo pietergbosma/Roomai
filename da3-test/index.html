@@ -28,7 +28,7 @@ input[type=file]{display:none}.pick{border-style:dashed;border-color:#8294d4;mar
  <figure><figcaption>Originele foto</figcaption><img id="photo" alt="Gekozen foto"></figure>
  <figure><figcaption>DA3 diepte-uitvoer</figcaption><canvas id="depth"></canvas></figure>
 </div>
-<p class="muted">De foto blijft op je telefoon. Alleen de modelbestanden worden eenmalig van Hugging Face gedownload en daarna door je browsercache bewaard.</p>
+<p class="muted">De foto blijft op je telefoon. DA3 wordt bewust via WASM/CPU uitgevoerd; WebGPU is uitgeschakeld omdat de bicubic Resize-bewerking op jouw Android-browser een shaderfout gaf. Alleen de modelbestanden worden eenmalig van Hugging Face gedownload en daarna door je browsercache bewaard.</p>
 </section>
 <section class="card">
 <h2>2 · Laad DA3-Small en bereken diepte</h2>
@@ -37,7 +37,7 @@ input[type=file]{display:none}.pick{border-style:dashed;border-color:#8294d4;mar
 </section>
 <section class="card">
 <h2>3 · Technische controle</h2>
-<div class="note">Deze versie gebruikt bewust niet de algemene `pipeline('depth-estimation')`. De DA3-export heeft een extra dimensie voor meerdere beelden en vereist eigen beeldvoorbewerking. We laden het model rechtstreeks met `AutoModelForDepthEstimation` en voeren een Tensor met vorm [1, 1, 3, hoogte, breedte] in. Dit volgt de bewezen browserimplementatie van het DA3-model.</div>
+<div class="note">Deze versie gebruikt niet de algemene pipeline. We laden de DA3-export rechtstreeks met `AutoModelForDepthEstimation`, gebruiken de door de browserimplementatie gebruikte vijfdimensionale invoertensor en forceren WASM/CPU. De WebGPU-route wordt niet geprobeerd.</div>
 <p class="muted">Dit is nog een relatieve dieptekaart. Deze test bewijst nog niet dat we afstanden in centimeters kunnen meten of meerdere foto's tot één 3D-model kunnen samenvoegen.</p>
 </section>
 </main>
@@ -108,35 +108,22 @@ async function loadModel() {
     if (info.status === 'progress' && info.file?.endsWith('.onnx')) {
       const loaded = info.loaded ? (info.loaded/1048576).toFixed(1) : '0.0';
       const total = info.total ? (info.total/1048576).toFixed(1) : '?';
-      setStatus('DA3-Small model downloaden…\n' + info.file + '\n' + loaded + ' / ' + total + ' MB');
+      setStatus('DA3-Small downloaden voor WASM/CPU…\\n' + info.file + '\\n' + loaded + ' / ' + total + ' MB');
     } else if (info.status === 'ready' || info.status === 'done') {
-      setStatus('Modelbestanden ontvangen. ONNX-runtime initialiseren…');
+      setStatus('Modelbestanden ontvangen. WASM/CPU-runtime initialiseren…');
     }
   };
 
-  let adapter = null;
-  if (navigator.gpu && window.isSecureContext) {
-    try { adapter = await navigator.gpu.requestAdapter({powerPreference:'high-performance'}); } catch {}
-  }
-  if (adapter && adapter.features.has('shader-f16')) {
-    try {
-      setStatus('DA3-Small laden via WebGPU (fp16)…');
-      model = await AutoModelForDepthEstimation.from_pretrained(MODEL, {
-        device:'webgpu', dtype:'fp16', progress_callback
-      });
-      backendName = 'WebGPU / fp16';
-      return;
-    } catch (error) {
-      console.warn('WebGPU fp16 failed; trying WASM q8', error);
-      model = null;
-      setStatus('WebGPU initialisatie niet gelukt. Terugvallen op WASM…','warn');
-    }
-  }
-  setStatus('DA3-Small laden via WASM (q8)…');
+  // DA3's exported ONNX graph contains a bicubic Resize node. On this Android
+  // WebGPU driver ONNX Runtime fails while compiling that node's shader.
+  // Force the supported WASM execution provider instead of attempting WebGPU.
+  setStatus('DA3-Small laden via WASM/CPU (q8)…');
   model = await AutoModelForDepthEstimation.from_pretrained(MODEL, {
-    device:'wasm', dtype:'q8', progress_callback
+    device:'wasm',
+    dtype:'q8',
+    progress_callback
   });
-  backendName = 'WASM / q8';
+  backendName = 'WASM / CPU / q8';
 }
 
 function renderDepth(tensor) {
