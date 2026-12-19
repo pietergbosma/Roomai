@@ -20,40 +20,10 @@ def main():
     cameras = json.loads((root / "cameras.json").read_text())
     frames = observations["frames"]
     cam_by_id = {int(x["source_frame"]): x for x in cameras["frames"]}
+    w, h = map(int, observations["size_wh"])
     n = len(frames)
     if n < 2:
         raise SystemExit("Need at least two captured frames.")
-
-    # Fusion 18 keeps high-resolution RGB and native WebXR depth separately.
-    # AHA-style arrays below are resampled to the native depth grid so RGB,
-    # depth and per-frame depth intrinsics share one pixel coordinate system.
-    records = []
-    common_size = None
-    for rec in frames:
-        fid = int(rec["source_frame"])
-        c = cam_by_id[fid]
-        image = Image.open(root / rec["path"]).convert("RGB")
-        dw, dh = map(int, rec.get("depth_size_wh", observations.get("size_wh", image.size)))
-        raw = (root / rec["depth_path"]).read_bytes()
-        if len(raw) != dw * dh * 4:
-            raise ValueError(f"Bad native depth file size for frame {fid}: expected {dw*dh*4}, got {len(raw)}")
-        depth = np.frombuffer(raw, dtype="<f4").reshape(dh, dw).astype(np.float32)
-        Kraw = c.get("intrinsics_depth", c.get("intrinsics"))
-        if Kraw is None:
-            raise ValueError(f"Missing depth intrinsics for frame {fid}")
-        K = np.asarray(Kraw, dtype=np.float32)
-        c2w = np.asarray(c["c2w"], dtype=np.float32)
-        if K.shape != (3, 3) or c2w.shape != (4, 4):
-            raise ValueError(f"Invalid intrinsics or camera pose shape in frame {fid}")
-        if common_size is None:
-            common_size = (dw, dh)
-        if common_size != (dw, dh):
-            raise ValueError("Native depth dimensions vary between frames; split the capture or add per-frame resampling.")
-        if image.size != (dw, dh):
-            image = image.resize((dw, dh), Image.Resampling.BILINEAR)
-        records.append((rec, c, np.asarray(image, dtype=np.uint8), depth, K, c2w))
-
-    w, h = common_size
     rgb = np.zeros((n, h, w, 3), dtype=np.uint8)
     local = np.full((n, h, w, 3), np.nan, dtype=np.float32)
     world = np.full_like(local, np.nan)
@@ -63,13 +33,24 @@ def main():
     frame_ids = np.zeros(n, dtype=np.int64)
     valid_all = np.zeros((n, h, w), dtype=bool)
     edge_all = np.zeros((n, h, w), dtype=bool)
-    rgb_source_sizes = []
 
-    for slot, (rec, c, image, depth, K, c2w) in enumerate(records):
+    for slot, rec in enumerate(frames):
         fid = int(rec["source_frame"])
+        c = cam_by_id[fid]
+        image = np.asarray(Image.open(root / rec["path"]).convert("RGB"), dtype=np.uint8)
+        if image.shape[:2] != (h, w):
+            raise ValueError(f"Unexpected image size in {rec['path']}: {image.shape}")
         rgb[slot] = image
-        z = depth
+        raw = (root / rec["depth_path"]).read_bytes()
+        if len(raw) != w * h * 4:
+            raise ValueError(f"Bad depth file size for frame {fid}")
+        depth = np.frombuffer(raw, dtype="<f4").reshape(h, w).astype(np.float32)
+        K = np.asarray(c["intrinsics"], dtype=np.float32)
+        c2w = np.asarray(c["c2w"], dtype=np.float32)
+        if K.shape != (3, 3) or c2w.shape != (4, 4):
+            raise ValueError("Invalid intrinsics or camera pose shape")
         yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        z = depth
         ok = np.isfinite(z) & (z >= 0.2) & (z <= 8.0)
         x = (xx - K[0, 2]) * z / K[0, 0]
         y = (yy - K[1, 2]) * z / K[1, 1]
@@ -83,7 +64,8 @@ def main():
         times[slot] = float(rec.get("timestamp_seconds", slot))
         frame_ids[slot] = fid
         valid_all[slot] = ok
-        rgb_source_sizes.append(c.get("rgb_size_wh", list(image.shape[1::-1])))
+        # Conservative interior mask: valid pixels whose 4-neighbour depth
+        # changes are all below 4 cm. This is a geometric edge heuristic.
         dz = np.full((h, w), np.inf, dtype=np.float32)
         dz[1:] = np.minimum(dz[1:], np.abs(z[1:] - z[:-1]))
         dz[:-1] = np.minimum(dz[:-1], np.abs(z[:-1] - z[1:]))
@@ -91,12 +73,16 @@ def main():
         dz[:, :-1] = np.minimum(dz[:, :-1], np.abs(z[:, :-1] - z[:, 1:]))
         edge_all[slot] = ok & (dz < 0.04)
 
+    # AHA-3D dense input and prediction arrays.
     np.savez_compressed(out / "inputs.npz", rgb=rgb, frame_indices=frame_ids,
-                        timestamps_seconds=times, rgb_source_sizes=np.asarray(rgb_source_sizes, dtype=np.int32))
+                        timestamps_seconds=times)
+    # Confidence is a positive constant logit for valid sensor samples, not a
+    # vendor-provided confidence score. Edge mask is derived from depth jumps.
     conf = np.where(valid_all, 4.0, 0.0).astype(np.float32)[..., None]
     np.savez_compressed(out / "predictions.npz", local_points=local, points=world,
                         camera_poses=poses, intrinsics=intrs, conf=conf,
                         non_edge=edge_all)
+
     slots, ys, xs = np.nonzero(valid_all)
     vertices = world[slots, ys, xs]
     colors = rgb[slots, ys, xs].astype(np.uint8)
@@ -109,9 +95,8 @@ def main():
                         measurement_valid=np.ones(len(vertices), dtype=bool))
     (out / "observations.json").write_text(json.dumps(observations, indent=2))
     (out / "cameras.json").write_text(json.dumps(cameras, indent=2))
-    print(f"Prepared sensor bundle written to {out}")
-    print(f"Frames: {n}; aligned grid: {w}x{h}; valid native depth observations: {len(vertices)}")
-    print("RGB was downsampled only for aligned geometry arrays; original PNG frames remain untouched.")
+    print(f"Prepared AHA-3D bundle written to {out}")
+    print(f"Frames: {n}; resolution: {w}x{h}; valid depth observations: {len(vertices)}")
     print("Depth confidence is a validity proxy, not a hardware confidence measurement.")
 
 if __name__ == "__main__":
