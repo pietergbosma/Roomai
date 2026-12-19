@@ -15,8 +15,9 @@ self.onmessage=async e=>{
    if(busy)return;busy=true;
    const depth=new Float32Array(m.depth);
    const updates=volume.integrate_depth_frame(depth,m.width,m.height,m.fx,m.fy,m.cx,m.cy,new Float32Array(m.c2w),m.stride);
-   const result={type:'integrated',updates,voxels:volume.voxel_count(),frames:volume.frame_count()};
-   busy=false;self.postMessage(result);
+   const surface=volume.surface_points(12000);
+   const result={type:'integrated',updates,voxels:volume.voxel_count(),frames:volume.frame_count(),surface:surface.buffer};
+   busy=false;self.postMessage(result,[surface.buffer]);
   }
  }catch(err){busy=false;self.postMessage({type:'error',message:err?.message||String(err)});}
 };
