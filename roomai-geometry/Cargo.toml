@@ -1,0 +1,14 @@
+[package]
+name = "roomai-geometry"
+version = "0.1.0"
+edition = "2021"
+description = "Local sparse TSDF geometry core for RoomAI"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+wasm-bindgen = "0.2"
+
+[dev-dependencies]
