@@ -1,0 +1,27 @@
+name: RoomAI Rust geometry tests
+on:
+  push:
+    paths:
+      - "roomai-geometry/**"
+      - ".github/workflows/roomai-geometry.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test-and-build-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Run native tests
+        run: cargo test --manifest-path roomai-geometry/Cargo.toml
+      - name: Install wasm-pack
+        run: cargo install wasm-pack --locked
+      - name: Build WebAssembly package
+        run: wasm-pack build roomai-geometry --target web --out-dir ../ar-rgb-fusion-18/wasm
+      - name: Upload WASM package
+        uses: actions/upload-artifact@v4
+        with:
+          name: roomai-geometry-wasm
+          path: ar-rgb-fusion-18/wasm/
