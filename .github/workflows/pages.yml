@@ -28,6 +28,8 @@ jobs:
         run: cargo install wasm-pack --locked
       - name: Build browser WASM module
         run: wasm-pack build roomai-geometry --target web --out-dir ../ar-rgb-fusion-18/wasm
+      - name: Build RoomAI v19 browser WASM module
+        run: wasm-pack build roomai-geometry --target web --out-dir ../ar-rgb-fusion-19/wasm
       - name: Configure Pages
         uses: actions/configure-pages@v5
         with:
