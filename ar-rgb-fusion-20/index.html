@@ -153,12 +153,12 @@ async function downloadBundle(){
 }
 
 function onFrame(t,frame){if(!session)return;session.requestAnimationFrame(onFrame);const pose=frame.getViewerPose(space);if(!pose)return;frameCount++;$('frames').textContent=frameCount;
-if(scanActive&&!bundleCaptureBusy&&t-lastCapture>900){const view=pose.views[0];configureSampling(view);let depth=null;try{depth=frame.getDepthInformation(view);}catch(e){}
+if(scanActive&&t-lastCapture>900){const view=pose.views[0];configureSampling(view);let depth=null;try{depth=frame.getDepthInformation(view);}catch(e){}
 if(depth){depthSeen=true;let pixels=null;try{pixels=copyCameraPixels(view);}catch(e){$('cameraStatus').textContent='Niet beschikbaar';}
 const result=addFramePoints(view,depth,pixels);captures++;lastCapture=t;$('captures').textContent=captures;$('resolution').textContent=depth.width+' × '+depth.height;
-if(pixels){cameraSeen=true;$('cameraStatus').textContent='Actief';$('cameraResolution').textContent=(view.camera?.width||'?')+' × '+(view.camera?.height||'?');bundleCaptureBusy=true;captureBundleFrame(view,depth,pixels,t).catch(e=>{$('quality').textContent='Bundle-opnamefout: '+e.message;}).finally(()=>{bundleCaptureBusy=false;});}
+if(pixels){cameraSeen=true;$('cameraStatus').textContent='Actief';$('cameraResolution').textContent=(view.camera?.width||'?')+' × '+(view.camera?.height||'?');if(!bundleCaptureBusy){bundleCaptureBusy=true;captureBundleFrame(view,depth,pixels,t).catch(e=>{$('quality').textContent='Bundle-opnamefout: '+e.message;}).finally(()=>{bundleCaptureBusy=false;});}}
 else{$('cameraStatus').textContent='Niet beschikbaar · diepte-only';$('quality').textContent='Diepte-only frame '+captures+' · RGB-camera niet toegankelijk; neutrale punten worden getoond.';}
-if(captures%6===0||!pixels)refreshBuffer();else $('points').textContent=points.length;
+if(captures%2===0||!pixels)refreshBuffer();else $('points').textContent=points.length;
 if(pixels)$('quality').textContent='Fusion-frame '+captures+' · '+result.added+' nieuwe voxels · '+result.merged+' metingen samengevoegd · '+points.length+' punten · voxel 1 cm'+(result.capped?' · limiet bereikt':'')+'.';
 }else{$('cameraStatus').textContent='Wachten op diepte';$('quality').textContent='Geen WebXR-diepte beschikbaar in dit frame. Er wordt bewust geen 3D-geometrie verzonnen. Controleer of depth-sensing door Chrome/ARCore wordt aangeboden.';lastCapture=t;}}
 gl.bindFramebuffer(gl.FRAMEBUFFER,layer.framebuffer);gl.clearColor(0,0,0,0);gl.clearDepth(1);gl.clear(gl.DEPTH_BUFFER_BIT|gl.COLOR_BUFFER_BIT);drawOverlay(pose);}
