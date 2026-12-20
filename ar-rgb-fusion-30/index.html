@@ -235,6 +235,4 @@ $('stopScan').addEventListener('click',()=>{scanActive=false;depthAvailableNow=f
 $('end').addEventListener('click',async()=>{if(session)await session.end();});
 $('toggle').addEventListener('click',()=>{overlayVisible=!overlayVisible;status(overlayVisible?'Overlay zichtbaar.':'Overlay verborgen.');});
 $('clear').addEventListener('click',()=>{points=[];voxelIndex.clear();voxelCounts=[];freeEvidence.clear();lastCleanupPose=null;removedPoints=0;meshCount=0;if(fusionWorker)fusionWorker.postMessage({type:'clear'});if(tsdfWorker)tsdfWorker.postMessage({type:'clear'});tsdfIntegratedFrames=0;$('tsdfStatus').textContent=tsdfWorker?'Engine resetten…':'Nog niet geladen';refreshBuffer();status('Oppervlaktemesh en TSDF gewist. AR-sessie blijft actief.');});
-$('opacity').addEventListener('input',e=>{opacity=Number(e.target.value)/100;$('opacityValue').textContent=e.target.value+'%';});
-const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='roomai-rgbd-fusion-26.ply';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);});
-</script></body></html>
+$('opacity').addEventListener('input',e=>{opacity=Number(e.target.value)/100;$('opacityValue').textContent=e.target.value+'%';});</script></body></html>
