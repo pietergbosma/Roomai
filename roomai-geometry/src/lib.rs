@@ -105,3 +105,99 @@ mod tests {
     // wasm-bindgen's JsValue error construction is only executable in a JS/WASM runtime.
     // Invalid-input error paths are therefore covered by the browser WASM smoke test.
 }
+
+#[derive(Clone, Copy, Default)]
+struct OccupancyVoxel { log_odds: f32, hits: u16, misses: u16 }
+
+#[wasm_bindgen]
+pub struct OccupancyMap {
+    voxel_size: f32,
+    cells: HashMap<(i32,i32,i32), OccupancyVoxel>,
+    frames: u32,
+}
+
+#[wasm_bindgen]
+impl OccupancyMap {
+    #[wasm_bindgen(constructor)]
+    pub fn new(voxel_size: f32) -> Result<OccupancyMap, JsValue> {
+        if !voxel_size.is_finite() || voxel_size < 0.01 || voxel_size > 0.25 {
+            return Err(JsValue::from_str("voxel_size moet tussen 0,01 en 0,25 meter liggen"));
+        }
+        Ok(Self { voxel_size, cells: HashMap::new(), frames: 0 })
+    }
+
+    // Sparse ray-based occupancy: traversed cells are free; measured endpoints are occupied.
+    pub fn integrate_depth_frame(
+        &mut self, depth: &[f32], width: u32, height: u32,
+        fx: f32, fy: f32, cx: f32, cy: f32, c2w: &[f32], stride: u32
+    ) -> Result<u32, JsValue> {
+        let w=width as usize; let h=height as usize;
+        if w==0 || h==0 || depth.len()!=w*h || c2w.len()!=16 ||
+           !fx.is_finite() || !fy.is_finite() || fx<=0.0 || fy<=0.0 || stride==0 ||
+           c2w.iter().any(|v| !v.is_finite()) {
+            return Err(JsValue::from_str("Ongeldige occupancy-invoer"));
+        }
+        let s=self.voxel_size; let mut updates=0u32;
+        for v in (0..h).step_by(stride as usize) {
+            for u in (0..w).step_by(stride as usize) {
+                let z=depth[v*w+u];
+                if !z.is_finite() || z<0.2 || z>8.0 { continue; }
+                let rx=(u as f32-cx)/fx; let ry=(v as f32-cy)/fy;
+                let len=(rx*rx+ry*ry+1.0).sqrt();
+                // Do not mark the final truncation band as free; the endpoint is occupied.
+                let free_end=(z-0.06).max(0.10);
+                let mut t=0.10f32;
+                while t<free_end {
+                    let x=rx*t; let y=ry*t;
+                    let wx=c2w[0]*x+c2w[1]*y+c2w[2]*t+c2w[3];
+                    let wy=c2w[4]*x+c2w[5]*y+c2w[6]*t+c2w[7];
+                    let wz=c2w[8]*x+c2w[9]*y+c2w[10]*t+c2w[11];
+                    let key=((wx/s).floor() as i32,(wy/s).floor() as i32,(wz/s).floor() as i32);
+                    let cell=self.cells.entry(key).or_default();
+                    cell.log_odds=(cell.log_odds-0.35).max(-4.0);
+                    cell.misses=cell.misses.saturating_add(1); updates+=1;
+                    t+=s*0.8;
+                }
+                let x=rx*z; let y=ry*z;
+                let wx=c2w[0]*x+c2w[1]*y+c2w[2]*z+c2w[3];
+                let wy=c2w[4]*x+c2w[5]*y+c2w[6]*z+c2w[7];
+                let wz=c2w[8]*x+c2w[9]*y+c2w[10]*z+c2w[11];
+                let key=((wx/s).floor() as i32,(wy/s).floor() as i32,(wz/s).floor() as i32);
+                let cell=self.cells.entry(key).or_default();
+                cell.log_odds=(cell.log_odds+0.85).min(4.0);
+                cell.hits=cell.hits.saturating_add(1); updates+=1;
+                let _=len;
+            }
+        }
+        self.frames+=1;
+        Ok(updates)
+    }
+
+    pub fn stats(&self) -> Vec<u32> {
+        let mut free=0u32; let mut occupied=0u32; let mut uncertain=0u32;
+        for cell in self.cells.values() {
+            if cell.log_odds>0.85 && cell.hits>0 { occupied+=1; }
+            else if cell.log_odds < -0.85 && cell.misses>0 { free+=1; }
+            else { uncertain+=1; }
+        }
+        vec![self.cells.len() as u32,free,occupied,uncertain,self.frames]
+    }
+    pub fn clear(&mut self) { self.cells.clear(); self.frames=0; }
+}
+
+#[cfg(test)]
+mod occupancy_tests {
+    use super::*;
+    #[test]
+    fn ray_marks_free_space_and_surface_occupied() {
+        let mut map=OccupancyMap::new(0.05).unwrap();
+        let depth=vec![1.0f32; 1];
+        let pose=[1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0., 0.,0.,0.,1.];
+        let mut n=0;
+        for _ in 0..3 {
+            n += map.integrate_depth_frame(&depth,1,1,10.,10.,0.,0.,&pose,1).unwrap();
+        }
+        let s=map.stats();
+        assert!(n>0); assert!(s[0]>0); assert!(s[1]>0); assert!(s[2]>0); assert_eq!(s[4],3);
+    }
+}
