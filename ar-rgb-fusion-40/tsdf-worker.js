@@ -11,6 +11,6 @@ self.onmessage=async e=>{const m=e.data||{};try{
  const updates=volume.integrate_depth_frame(depth,m.width,m.height,m.fx,m.fy,m.cx,m.cy,pose,m.stride||1);
  frames++;
  const mesh=volume.surface_mesh(30000);
- self.postMessage({type:'integrated',frames,updates,voxels:volume.voxel_count(),mesh:mesh.buffer,triangles:mesh.length/9,rgb:m.rgb,rgbWidth:m.rgbWidth,rgbHeight:m.rgbHeight,rgbK:m.rgbK,rgbC2w:m.rgbC2w},[mesh.buffer,...(m.rgb?[m.rgb]:[])]);
+ self.postMessage({type:'integrated',frames,updates,voxels:volume.voxel_count(),mesh:mesh.buffer,triangles:mesh.length/9,rgb:m.rgb,rgbWidth:m.rgbWidth,rgbHeight:m.rgbHeight,rgbK:m.rgbK,rgbC2w:m.rgbC2w,depth:m.depth,depthWidth:m.width,depthHeight:m.height},[mesh.buffer,m.depth,...(m.rgb?[m.rgb]:[])]);
  busy=false;
  }catch(err){busy=false;self.postMessage({type:'error',message:err?.message||String(err)});}};
