@@ -1,6 +1,6 @@
 import init, { TsdfVolume } from './wasm/roomai_geometry.js';
 let volume=null,frames=0,busy=false;
-const VOXEL=.02,TRUNC=.06,MAX_POINTS=45000;
+const VOXEL=.02,TRUNC=.06;
 async function ensure(){if(volume)return;await init();volume=new TsdfVolume(VOXEL,TRUNC);}
 self.onmessage=async e=>{const m=e.data||{};try{
  if(m.type==='init'){await ensure();self.postMessage({type:'ready'});return;}
