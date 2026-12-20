@@ -100,9 +100,9 @@ impl TsdfVolume {
                 let (dx,dy,dz)=corners[i];
                 if let Some(v)=self.voxels.get(&(x+dx,y+dy,z+dz)) {
                     values[i]=*v;
-                    positions[i]=[(x+dx) as f32*self.voxel_size+self.voxel_size*.5,
-                                  (y+dy) as f32*self.voxel_size+self.voxel_size*.5,
-                                  (z+dz) as f32*self.voxel_size+self.voxel_size*.5];
+                    positions[i]=[(x+dx) as f32*self.voxel_size+self.voxel_size*0.5,
+                                  (y+dy) as f32*self.voxel_size+self.voxel_size*0.5,
+                                  (z+dz) as f32*self.voxel_size+self.voxel_size*0.5];
                     if v.weight < 1.0 { complete=false; }
                 } else { complete=false; break; }
             }
@@ -154,7 +154,7 @@ mod tests {
     use super::*;
     #[test]
     fn integrates_front_facing_plane() {
-        let mut v = TsdfVolume::new(0.025, 0.075).unwrap();
+        let mut v = TsdfVolume { voxel_size: 0.025, truncation: 0.075, voxels: HashMap::new(), frames: 0 };
         let depth = vec![1.0f32; 16*12];
         let pose = [1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0., 0.,0.,0.,1.];
         let n = v.integrate_depth_frame(&depth,16,12,20.,20.,7.5,5.5,&pose,1).unwrap();
