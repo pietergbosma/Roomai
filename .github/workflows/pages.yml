@@ -68,6 +68,10 @@ jobs:
         run: node --check ar-rgb-fusion-33/fusion-worker.js
       - name: Check v34 distance-robust fusion worker syntax
         run: node --check ar-rgb-fusion-34/fusion-worker.js
+      - name: Build RoomAI v35 browser WASM module
+        run: wasm-pack build roomai-geometry --target web --out-dir ../ar-rgb-fusion-35/wasm --no-gitignore
+      - name: Check v35 WASM output
+        run: test -s ar-rgb-fusion-35/wasm/roomai_geometry.js && test -s ar-rgb-fusion-35/wasm/roomai_geometry_bg.wasm
       - name: Check v35 fusion worker syntax
         run: node --check ar-rgb-fusion-35/fusion-worker.js
       - name: Configure Pages
