@@ -42,10 +42,9 @@ function fuse(m){
   if(x%step!==0||y%step!==0||x+step>=w||y+step>=h)continue;
   const b=grid[y*w+x+step],c=grid[(y+step)*w+x],d=grid[(y+step)*w+x+step];
   if(!b||!c||!d)continue;const lo=Math.min(a.d,b.d,c.d,d.d),hi=Math.max(a.d,b.d,c.d,d.d);
-  if(hi-lo>Math.max(.025,lo*.012))continue;
-  const maxEdge=Math.max(.045,lo*.035);
-  const edgeLen=(p,q)=>Math.hypot(p.p[0]-q.p[0],p.p[1]-q.p[1],p.p[2]-q.p[2]);
-  if(edgeLen(a,b)>maxEdge||edgeLen(a,c)>maxEdge||edgeLen(b,d)>maxEdge||edgeLen(c,d)>maxEdge||edgeLen(b,c)>maxEdge||edgeLen(a,d)>maxEdge)continue;
+  if(hi-lo>Math.max(.05,lo*.025))continue;
+  // Keep the v35 adaptive sampling, but do not discard valid surface cells
+  // solely because their physical edge length grows with viewing distance.
   tri(a,b,c);tri(b,d,c);
  }
  frames++;let stable=0;for(const t of meshMap.values())if(t.hits>=2)stable++;
