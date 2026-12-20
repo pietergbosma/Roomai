@@ -272,6 +272,12 @@ mod tests {
         let mesh = v.surface_mesh(120000);
         assert!(!mesh.is_empty(), "two consistent frames should produce triangles, got {} voxels", v.voxel_count());
         assert_eq!(mesh.len() % 9, 0, "mesh must contain complete xyz triangles");
+        let spatial_a = v.surface_mesh_spatial(120000);
+        let spatial_b = v.surface_mesh_spatial(120000);
+        assert!(!spatial_a.is_empty(), "spatial extraction should return the confirmed plane");
+        assert_eq!(spatial_a, spatial_b, "spatial extraction must be deterministic");
+        assert_eq!(spatial_a.len() % 9, 0, "spatial mesh must contain complete triangles");
+        assert!(v.surface_mesh_spatial(0).is_empty(), "zero budget must return an empty mesh");
     }
     // wasm-bindgen's JsValue error construction is only executable in a JS/WASM runtime.
     // Invalid-input error paths are therefore covered by the browser WASM smoke test.
