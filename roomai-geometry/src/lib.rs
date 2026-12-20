@@ -156,7 +156,7 @@ impl OccupancyMap {
                     let cell=self.cells.entry(key).or_default();
                     cell.log_odds=(cell.log_odds-0.35).max(-4.0);
                     cell.misses=cell.misses.saturating_add(1); updates+=1;
-                    t+=s*0.8;
+                    t+=s*0.8/len;
                 }
                 let x=rx*z; let y=ry*z;
                 let wx=c2w[0]*x+c2w[1]*y+c2w[2]*z+c2w[3];
@@ -166,7 +166,6 @@ impl OccupancyMap {
                 let cell=self.cells.entry(key).or_default();
                 cell.log_odds=(cell.log_odds+0.85).min(4.0);
                 cell.hits=cell.hits.saturating_add(1); updates+=1;
-                let _=len;
             }
         }
         self.frames+=1;
