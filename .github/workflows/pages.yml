@@ -86,7 +86,7 @@ jobs:
       - name: Check v38 WASM output
         run: test -s ar-rgb-fusion-38/wasm/roomai_geometry.js && test -s ar-rgb-fusion-38/wasm/roomai_geometry_bg.wasm
       - name: Check v38 TSDF worker syntax
-        run: node --check ar-rgb-fusion-38/tsdf-worker.js
+        run: node --input-type=module --check < ar-rgb-fusion-38/tsdf-worker.js
       - name: Configure Pages
         uses: actions/configure-pages@v5
         with:
