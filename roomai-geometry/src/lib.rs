@@ -152,6 +152,83 @@ impl TsdfVolume {
         out
     }
 
+
+    // Spatially unbiased capped extraction. A stable 64-bit coordinate hash
+    // shuffles eligible cells across the whole observed volume before applying
+    // the triangle budget, avoiding the old z/y/x prefix bias.
+    pub fn surface_mesh_spatial(&self, max_triangles: usize) -> Vec<f32> {
+        if max_triangles == 0 { return Vec::new(); }
+        let corners = [(0,0,0),(1,0,0),(1,1,0),(0,1,0),(0,0,1),(1,0,1),(1,1,1),(0,1,1)];
+        let tetrahedra = [[0usize,5,1,6],[0,1,2,6],[0,2,3,6],[0,3,7,6],[0,7,4,6],[0,4,5,6]];
+        let mut candidates: Vec<((i32,i32,i32),u64)> = Vec::new();
+        for &(x,y,z) in self.voxels.keys() {
+            let mut valid = true;
+            for &(dx,dy,dz) in &corners {
+                match self.voxels.get(&(x+dx,y+dy,z+dz)) {
+                    Some(v) if v.weight >= 1.0 && v.observations >= 2 => {},
+                    _ => { valid=false; break; }
+                }
+            }
+            if valid {
+                let mut h = (x as u32 as u64) ^ 0x9E3779B97F4A7C15;
+                h = h.wrapping_add((y as u32 as u64).wrapping_mul(0xBF58476D1CE4E5B9));
+                h ^= (z as u32 as u64).wrapping_mul(0x94D049BB133111EB);
+                h = (h ^ (h >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+                h = (h ^ (h >> 27)).wrapping_mul(0x94D049BB133111EB);
+                h ^= h >> 31;
+                candidates.push(((x,y,z),h));
+            }
+        }
+        candidates.sort_unstable_by(|a,b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        let mut out = Vec::new();
+        let mut values = [Voxel::default();8];
+        let mut positions = [[0.0f32;3];8];
+        for ((x,y,z),_) in candidates {
+            if out.len()/9 >= max_triangles { break; }
+            for i in 0..8 {
+                let (dx,dy,dz)=corners[i];
+                values[i]=self.voxels[&(x+dx,y+dy,z+dz)];
+                positions[i]=[(x+dx) as f32*self.voxel_size+self.voxel_size*0.5,
+                              (y+dy) as f32*self.voxel_size+self.voxel_size*0.5,
+                              (z+dz) as f32*self.voxel_size+self.voxel_size*0.5];
+            }
+            for tet in tetrahedra {
+                if out.len()/9 >= max_triangles { break; }
+                let mut inside=[0usize;4]; let mut outside=[0usize;4]; let mut ni=0; let mut no=0;
+                for &idx in &tet {
+                    if values[idx].tsdf < 0.0 { inside[ni]=idx; ni+=1; }
+                    else { outside[no]=idx; no+=1; }
+                }
+                if ni==0 || ni==4 { continue; }
+                let interp = |a:usize,b:usize| -> [f32;3] {
+                    let va=values[a].tsdf; let vb=values[b].tsdf;
+                    let denom=va-vb;
+                    let t=if denom.abs()<1e-6 {0.5} else {(va/denom).clamp(0.0,1.0)};
+                    [positions[a][0]+(positions[b][0]-positions[a][0])*t,
+                     positions[a][1]+(positions[b][1]-positions[a][1])*t,
+                     positions[a][2]+(positions[b][2]-positions[a][2])*t]
+                };
+                let mut tri = |a:[f32;3],b:[f32;3],c:[f32;3]| {
+                    if out.len()/9 < max_triangles {
+                        out.extend_from_slice(&a); out.extend_from_slice(&b); out.extend_from_slice(&c);
+                    }
+                };
+                if ni==1 {
+                    tri(interp(inside[0],outside[0]),interp(inside[0],outside[1]),interp(inside[0],outside[2]));
+                } else if ni==3 {
+                    tri(interp(outside[0],inside[0]),interp(outside[0],inside[2]),interp(outside[0],inside[1]));
+                } else {
+                    let a=interp(inside[0],outside[0]);
+                    let b=interp(inside[0],outside[1]);
+                    let c=interp(inside[1],outside[0]);
+                    let d=interp(inside[1],outside[1]);
+                    tri(a,b,c); tri(b,d,c);
+                }
+            }
+        }
+        out
+    }
+
     pub fn voxel_count(&self) -> usize { self.voxels.len() }
     pub fn frame_count(&self) -> u32 { self.frames }
     pub fn clear(&mut self) { self.voxels.clear(); self.frames = 0; }
