@@ -1,0 +1,3 @@
+# RoomAI v40 — TSDF interpolated mesh preview
+
+Isolated continuation of the v39 TSDF test. Native WebXR depth, 2 cm voxels, 6 cm truncation, and stride 1 remain unchanged. The Rust core adds a marching-tetrahedra extractor: it finds zero crossings between neighboring observed TSDF samples and linearly interpolates triangle vertices. The worker returns both the original blue surfel preview and a blue triangle mesh for comparison. Only fully observed grid cells are meshed, so boundaries and sparse regions remain open; this is not a watertight reconstruction. No RGB color fusion, ICP, pose graph, or loop closure.
