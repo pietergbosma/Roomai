@@ -154,7 +154,7 @@ impl OccupancyMap {
                     let wz=c2w[8]*x+c2w[9]*y+c2w[10]*t+c2w[11];
                     let key=((wx/s).floor() as i32,(wy/s).floor() as i32,(wz/s).floor() as i32);
                     let cell=self.cells.entry(key).or_default();
-                    cell.log_odds=(cell.log_odds-0.35).max(-4.0);
+                    cell.log_odds=(cell.log_odds-0.20).max(-2.2);
                     cell.misses=cell.misses.saturating_add(1); updates+=1;
                     t+=s*0.8/len;
                 }
@@ -164,7 +164,7 @@ impl OccupancyMap {
                 let wz=c2w[8]*x+c2w[9]*y+c2w[10]*z+c2w[11];
                 let key=((wx/s).floor() as i32,(wy/s).floor() as i32,(wz/s).floor() as i32);
                 let cell=self.cells.entry(key).or_default();
-                cell.log_odds=(cell.log_odds+0.85).min(4.0);
+                cell.log_odds=(cell.log_odds+0.35).min(2.2);
                 cell.hits=cell.hits.saturating_add(1); updates+=1;
             }
         }
@@ -175,8 +175,8 @@ impl OccupancyMap {
     pub fn stats(&self) -> Vec<u32> {
         let mut free=0u32; let mut occupied=0u32; let mut uncertain=0u32;
         for cell in self.cells.values() {
-            if cell.log_odds>0.85 && cell.hits>0 { occupied+=1; }
-            else if cell.log_odds < -0.85 && cell.misses>0 { free+=1; }
+            if cell.log_odds>=1.40 && cell.hits>0 { occupied+=1; }
+            else if cell.log_odds <= -1.00 && cell.misses>0 { free+=1; }
             else { uncertain+=1; }
         }
         vec![self.cells.len() as u32,free,occupied,uncertain,self.frames]
@@ -193,10 +193,10 @@ mod occupancy_tests {
         let depth=vec![1.0f32; 1];
         let pose=[1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0., 0.,0.,0.,1.];
         let mut n=0;
-        for _ in 0..3 {
+        for _ in 0..5 {
             n += map.integrate_depth_frame(&depth,1,1,10.,10.,0.,0.,&pose,1).unwrap();
         }
         let s=map.stats();
-        assert!(n>0); assert!(s[0]>0); assert!(s[1]>0); assert!(s[2]>0); assert_eq!(s[4],3);
+        assert!(n>0); assert!(s[0]>0); assert!(s[1]>0); assert!(s[2]>0); assert_eq!(s[4],5);
     }
 }
