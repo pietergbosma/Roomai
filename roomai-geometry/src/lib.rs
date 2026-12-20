@@ -163,6 +163,24 @@ mod tests {
         assert_eq!(v.frame_count(),1);
         assert!(!v.surface_points(10000).is_empty());
     }
+
+    #[test]
+    fn extracts_triangle_mesh_from_dense_front_facing_plane() {
+        let mut v = TsdfVolume { voxel_size: 0.02, truncation: 0.06, voxels: HashMap::new(), frames: 0 };
+        let width = 160usize;
+        let height = 90usize;
+        let depth = vec![1.0f32; width * height];
+        let pose = [1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0., 0.,0.,0.,1.];
+        let updates = v.integrate_depth_frame(
+            &depth, width as u32, height as u32,
+            138.0, 138.0, (width as f32 - 1.0) * 0.5, (height as f32 - 1.0) * 0.5,
+            &pose, 1
+        ).unwrap();
+        let mesh = v.surface_mesh(30000);
+        assert!(updates > 0);
+        assert!(!mesh.is_empty(), "dense plane should produce triangles, got {} voxels", v.voxel_count());
+        assert_eq!(mesh.len() % 9, 0, "mesh must contain complete xyz triangles");
+    }
     // wasm-bindgen's JsValue error construction is only executable in a JS/WASM runtime.
     // Invalid-input error paths are therefore covered by the browser WASM smoke test.
 }
