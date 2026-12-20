@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use wasm_bindgen::prelude::*;
 
 #[derive(Clone, Copy, Default)]
-struct Voxel { tsdf: f32, weight: f32 }
+struct Voxel { tsdf: f32, weight: f32, observations: u16, last_frame: u32 }
 
 #[wasm_bindgen]
 pub struct TsdfVolume {
@@ -35,6 +35,7 @@ impl TsdfVolume {
         }
         if c2w.iter().any(|v| !v.is_finite()) { return Err(JsValue::from_str("Pose bevat geen eindige waarden")); }
         let mut updates = 0u32;
+        let frame_id = self.frames + 1;
         let step = self.voxel_size;
         let mu = self.truncation;
         for v in (0..h).step_by(stride as usize) {
@@ -56,6 +57,10 @@ impl TsdfVolume {
                     // Projective signed distance along camera z; normalized to [-1, 1].
                     let sdf = ((z-t)/mu).clamp(-1.0, 1.0);
                     let voxel = self.voxels.entry(key).or_default();
+                    if voxel.last_frame != frame_id {
+                        voxel.last_frame = frame_id;
+                        voxel.observations = voxel.observations.saturating_add(1);
+                    }
                     let new_weight = (voxel.weight + 1.0).min(64.0);
                     voxel.tsdf = (voxel.tsdf*voxel.weight + sdf) / (voxel.weight + 1.0);
                     voxel.weight = new_weight;
@@ -90,7 +95,10 @@ impl TsdfVolume {
         let mut out = Vec::new();
         let corners = [(0,0,0),(1,0,0),(1,1,0),(0,1,0),(0,0,1),(1,0,1),(1,1,1),(0,1,1)];
         let tetrahedra = [[0usize,5,1,6],[0,1,2,6],[0,2,3,6],[0,3,7,6],[0,7,4,6],[0,4,5,6]];
-        let candidates: Vec<(i32,i32,i32)> = self.voxels.keys().copied().collect();
+        let mut candidates: Vec<(i32,i32,i32)> = self.voxels.keys().copied().collect();
+        // HashMap iteration order is not a suitable mesh order when a triangle cap is active.
+        // Sort by world-grid coordinates so repeated extractions keep a stable spatial subset.
+        candidates.sort_unstable_by_key(|&(x,y,z)| (z,y,x));
         let mut values = [Voxel::default();8];
         let mut positions = [[0.0f32;3];8];
         for (x,y,z) in candidates {
@@ -103,7 +111,7 @@ impl TsdfVolume {
                     positions[i]=[(x+dx) as f32*self.voxel_size+self.voxel_size*0.5,
                                   (y+dy) as f32*self.voxel_size+self.voxel_size*0.5,
                                   (z+dz) as f32*self.voxel_size+self.voxel_size*0.5];
-                    if v.weight < 1.0 { complete=false; }
+                    if v.weight < 1.0 || v.observations < 2 { complete=false; }
                 } else { complete=false; break; }
             }
             if !complete { continue; }
@@ -176,9 +184,16 @@ mod tests {
             138.0, 138.0, (width as f32 - 1.0) * 0.5, (height as f32 - 1.0) * 0.5,
             &pose, 1
         ).unwrap();
-        let mesh = v.surface_mesh(30000);
+        let first_mesh = v.surface_mesh(120000);
         assert!(updates > 0);
-        assert!(!mesh.is_empty(), "dense plane should produce triangles, got {} voxels", v.voxel_count());
+        assert!(first_mesh.is_empty(), "one depth frame must not create a final mesh");
+        v.integrate_depth_frame(
+            &depth, width as u32, height as u32,
+            138.0, 138.0, (width as f32 - 1.0) * 0.5, (height as f32 - 1.0) * 0.5,
+            &pose, 1
+        ).unwrap();
+        let mesh = v.surface_mesh(120000);
+        assert!(!mesh.is_empty(), "two consistent frames should produce triangles, got {} voxels", v.voxel_count());
         assert_eq!(mesh.len() % 9, 0, "mesh must contain complete xyz triangles");
     }
     // wasm-bindgen's JsValue error construction is only executable in a JS/WASM runtime.
