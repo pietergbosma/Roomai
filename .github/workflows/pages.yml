@@ -87,6 +87,12 @@ jobs:
         run: test -s ar-rgb-fusion-38/wasm/roomai_geometry.js && test -s ar-rgb-fusion-38/wasm/roomai_geometry_bg.wasm
       - name: Check v38 TSDF worker syntax
         run: node --input-type=module --check < ar-rgb-fusion-38/tsdf-worker.js
+      - name: Build RoomAI v39 browser WASM module
+        run: wasm-pack build roomai-geometry --target web --out-dir ../ar-rgb-fusion-39/wasm --no-gitignore
+      - name: Check v39 WASM output
+        run: test -s ar-rgb-fusion-39/wasm/roomai_geometry.js && test -s ar-rgb-fusion-39/wasm/roomai_geometry_bg.wasm
+      - name: Check v39 TSDF worker syntax
+        run: node --input-type=module --check < ar-rgb-fusion-39/tsdf-worker.js
       - name: Configure Pages
         uses: actions/configure-pages@v5
         with:
