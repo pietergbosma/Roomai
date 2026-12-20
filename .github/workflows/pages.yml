@@ -46,7 +46,11 @@ jobs:
         run: wasm-pack build roomai-geometry --target web --out-dir ../ar-rgb-fusion-26/wasm
       - name: Build RoomAI v27 browser fusion worker
         run: wasm-pack build roomai-geometry --target web --out-dir ../ar-rgb-fusion-27/wasm
-      - name: Build RoomAI v28 sparse octree worker\n        run: wasm-pack build roomai-geometry --target web --out-dir ../ar-rgb-fusion-28/wasm\n      - name: Configure Pages
+      - name: Build RoomAI v28 sparse octree worker
+        run: wasm-pack build roomai-geometry --target web --out-dir ../ar-rgb-fusion-28/wasm
+      - name: Check v28 worker syntax
+        run: node --check ar-rgb-fusion-28/fusion-worker.js
+      - name: Configure Pages
         uses: actions/configure-pages@v5
         with:
           enablement: true
