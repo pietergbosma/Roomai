@@ -115,6 +115,14 @@ jobs:
         run: node --input-type=module --check < ar-rgb-fusion-42/tsdf-worker.js
       - name: Check v42 inline JavaScript syntax
         run: sed -n '/<script>/,/<\/script>/p' ar-rgb-fusion-42/index.html | sed '1d;$d' | node --check
+      - name: Build RoomAI v43 spatial mesh selection WASM
+        run: wasm-pack build roomai-geometry --target web --out-dir ../ar-rgb-fusion-43/wasm --no-gitignore
+      - name: Check v43 WASM output
+        run: test -s ar-rgb-fusion-43/wasm/roomai_geometry.js && test -s ar-rgb-fusion-43/wasm/roomai_geometry_bg.wasm
+      - name: Check v43 TSDF worker syntax
+        run: node --input-type=module --check < ar-rgb-fusion-43/tsdf-worker.js
+      - name: Check v43 inline JavaScript syntax
+        run: sed -n '/<script>/,/<\/script>/p' ar-rgb-fusion-43/index.html | sed '1d;$d' | node --check
       - name: Configure Pages
         uses: actions/configure-pages@v5
         with:
