@@ -193,8 +193,11 @@ mod occupancy_tests {
         let mut map=OccupancyMap::new(0.05).unwrap();
         let depth=vec![1.0f32; 1];
         let pose=[1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0., 0.,0.,0.,1.];
-        let n=map.integrate_depth_frame(&depth,1,1,10.,10.,0.,0.,&pose,1).unwrap();
+        let mut n=0;
+        for _ in 0..3 {
+            n += map.integrate_depth_frame(&depth,1,1,10.,10.,0.,0.,&pose,1).unwrap();
+        }
         let s=map.stats();
-        assert!(n>0); assert!(s[0]>0); assert!(s[1]>0); assert!(s[2]>0); assert_eq!(s[4],1);
+        assert!(n>0); assert!(s[0]>0); assert!(s[1]>0); assert!(s[2]>0); assert_eq!(s[4],3);
     }
 }
