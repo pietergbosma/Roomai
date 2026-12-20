@@ -44,6 +44,8 @@ jobs:
         run: wasm-pack build roomai-geometry --target web --out-dir ../ar-rgb-fusion-25/wasm
       - name: Build RoomAI v26 browser WASM module
         run: wasm-pack build roomai-geometry --target web --out-dir ../ar-rgb-fusion-26/wasm
+      - name: Build RoomAI v27 browser fusion worker
+        run: wasm-pack build roomai-geometry --target web --out-dir ../ar-rgb-fusion-27/wasm
       - name: Configure Pages
         uses: actions/configure-pages@v5
         with:
