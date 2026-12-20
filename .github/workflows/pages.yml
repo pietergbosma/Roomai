@@ -62,6 +62,8 @@ jobs:
         run: wasm-pack build roomai-geometry --target web --out-dir ../ar-rgb-fusion-31/wasm
       - name: Check v31 fusion worker syntax
         run: node --check ar-rgb-fusion-31/fusion-worker.js
+      - name: Check v32 adaptive fusion worker syntax
+        run: node --check ar-rgb-fusion-32/fusion-worker.js
       - name: Configure Pages
         uses: actions/configure-pages@v5
         with:
