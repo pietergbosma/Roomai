@@ -181,7 +181,6 @@ mod tests {
         assert!(!mesh.is_empty(), "dense plane should produce triangles, got {} voxels", v.voxel_count());
         assert_eq!(mesh.len() % 9, 0, "mesh must contain complete xyz triangles");
     }
-    }
     // wasm-bindgen's JsValue error construction is only executable in a JS/WASM runtime.
     // Invalid-input error paths are therefore covered by the browser WASM smoke test.
 }
