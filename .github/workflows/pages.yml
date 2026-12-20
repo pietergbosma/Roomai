@@ -65,7 +65,9 @@ jobs:
       - name: Check v32 adaptive fusion worker syntax
         run: node --check ar-rgb-fusion-32/fusion-worker.js
       - name: Check v33 adaptive fusion worker syntax
-        run: node --check ar-rgb-fusion-33/fusion-worker.js
+        run: node --check ar-rgb-fusion-33
+          ar-rgb-fusion-34/fusion-worker.js
+          node --check ar-rgb-fusion-34/fusion-worker.js
       - name: Configure Pages
         uses: actions/configure-pages@v5
         with:
