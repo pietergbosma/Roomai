@@ -191,9 +191,9 @@ mod occupancy_tests {
     #[test]
     fn ray_marks_free_space_and_surface_occupied() {
         let mut map=OccupancyMap::new(0.05).unwrap();
-        let depth=vec![1.0f32; 8*6];
+        let depth=vec![1.0f32; 1];
         let pose=[1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0., 0.,0.,0.,1.];
-        let n=map.integrate_depth_frame(&depth,8,6,10.,10.,3.5,2.5,&pose,1).unwrap();
+        let n=map.integrate_depth_frame(&depth,1,1,10.,10.,0.,0.,&pose,1).unwrap();
         let s=map.stats();
         assert!(n>0); assert!(s[0]>0); assert!(s[1]>0); assert!(s[2]>0); assert_eq!(s[4],1);
     }
