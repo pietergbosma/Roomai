@@ -1,0 +1,3 @@
+# RoomAI v41 — temporally confirmed TSDF mesh
+
+Isolated continuation of v40. Native WebXR depth remains the metric source. TSDF voxels now count distinct depth frames and mesh extraction requires at least two separate observations for all eight samples of a cell. Candidate cells are sorted in a fixed spatial order before the output cap is applied, and the mesh budget is raised to 120,000 triangles. RGB assignment is gated by a tighter current-depth agreement check. The AR DOM overlay controls from v33 are restored (camera view, mesh visibility, clear model). The reconstruction is still an experimental open TSDF surface; it has no ICP, pose graph, loop closure, or global drift correction.
