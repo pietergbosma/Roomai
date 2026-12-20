@@ -59,12 +59,12 @@ function ensureTsdfWorker(){
   else if(m.type==='integrated'){
    tsdfWorkerBusy=false;tsdfIntegratedFrames=m.frames;
    meshCount=m.triangles||0;
-   if(m.mesh&&gl&&meshBuffer){const xyz=new Float32Array(m.mesh);const vertices=colorizeTsdfMesh(xyz,m.rgb?new Uint8Array(m.rgb):null,m.rgbWidth||0,m.rgbHeight||0,m.rgbK,m.rgbC2w);gl.bindBuffer(gl.ARRAY_BUFFER,meshBuffer);gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.DYNAMIC_DRAW);}
+   if(m.mesh&&gl&&meshBuffer){const xyz=new Float32Array(m.mesh);const vertices=colorizeTsdfMesh(xyz,m.rgb?new Uint8Array(m.rgb):null,m.rgbWidth||0,m.rgbHeight||0,m.rgbK,m.rgbC2w,m.depth?new Float32Array(m.depth):null,m.depthWidth||0,m.depthHeight||0);gl.bindBuffer(gl.ARRAY_BUFFER,meshBuffer);gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.DYNAMIC_DRAW);}
    $('tsdfStatus').textContent=m.voxels.toLocaleString('nl-NL')+' voxels · '+m.frames+' frames · '+meshCount.toLocaleString('nl-NL')+' driehoeken';
    $('toggle').disabled=meshCount===0;$('clear').disabled=meshCount===0;
    if(m.frames===1||m.frames%5===0)$('quality').textContent='Rust TSDF · '+m.updates+' voxelupdates · '+meshCount.toLocaleString('nl-NL')+' driehoeken';
   }
-  else if(m.type==='cleared'){tsdfIntegratedFrames=0;tsdfWorkerBusy=false;meshCount=0;$('tsdfStatus').textContent='Engine gereed · 0 frames';}
+  else if(m.type==='cleared'){tsdfIntegratedFrames=0;tsdfWorkerBusy=false;meshCount=0;meshColorCache.clear();$('tsdfStatus').textContent='Engine gereed · 0 frames';}
   else if(m.type==='error'){tsdfWorkerBusy=false;$('tsdfStatus').textContent='TSDF-fout: '+m.message;}
  };
  tsdfWorker.onerror=e=>{$('tsdfStatus').textContent='Workerfout: '+(e.message||'onbekend');tsdfWorkerBusy=false;};
@@ -82,7 +82,7 @@ function queueTsdfFrame(depth,width,height,Kd,c2w,pixels,rgbWidth,rgbHeight,rgbK
  if(rgb){msg.rgb=rgb.buffer;msg.rgbWidth=rgbWidth;msg.rgbHeight=rgbHeight;msg.rgbK=rgbK;msg.rgbC2w=Array.from(c2w);transfers.push(rgb.buffer);}
  worker.postMessage(msg,transfers);
 }
-function colorizeTsdfMesh(xyz,rgb,width,height,K,c2w){
+function colorizeTsdfMesh(xyz,rgb,width,height,K,c2w,depth,depthWidth,depthHeight){
  const out=new Float32Array(xyz.length/3*6);
  const canSample=!!(rgb&&width>0&&height>0&&K&&c2w);
  const r00=c2w?.[0]??1,r01=c2w?.[1]??0,r02=c2w?.[2]??0;
@@ -99,8 +99,10 @@ function colorizeTsdfMesh(xyz,rgb,width,height,K,c2w){
    if(cz>.12){
     const u=Math.round(K[0]*cx/cz+K[2]),v=Math.round(K[4]*cy/cz+K[5]);
     if(u>=0&&u<width&&v>=0&&v<height){
+     const du=Math.min(depthWidth-1,Math.max(0,Math.floor((u+.5)*depthWidth/width))),dv=Math.min(depthHeight-1,Math.max(0,Math.floor((v+.5)*depthHeight/height))),observed=depth&&depthWidth&&depthHeight?depth[dv*depthWidth+du]:NaN;
+     const visible=Number.isFinite(observed)&&Math.abs(observed-cz)<=Math.max(.08,cz*.025);
      const idx=((height-1-v)*width+u)*4;
-     if(idx>=0&&idx+2<rgb.length){
+     if(visible&&idx>=0&&idx+2<rgb.length){
       const fresh=[rgb[idx]/255,rgb[idx+1]/255,rgb[idx+2]/255];
       color=meshColorCache.has(key)?color.map((old,j)=>old*.72+fresh[j]*.28):fresh;
       meshColorCache.set(key,color);sampled++;
