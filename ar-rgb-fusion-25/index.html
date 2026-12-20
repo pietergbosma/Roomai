@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#10172b"><title>RoomAI · RGB-D fusion 24 · high-resolution RGB capture</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1120;--panel:#131e33;--line:#2c3b59;--text:#edf2ff;--muted:#a6b3ca;--accent:#8d9dff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px system-ui,-apple-system,Segoe UI,sans-serif}header{padding:18px 20px;background:#10172b;border-bottom:1px solid var(--line);font-weight:800;font-size:19px}main{max-width:850px;margin:auto;padding:16px;display:grid;gap:14px}.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px}h2{font-size:18px;margin:0 0 12px}.muted{color:var(--muted);font-size:14px;line-height:1.55}button{display:block;width:100%;padding:14px;border:1px solid var(--line);border-radius:12px;background:#202d49;color:var(--text);font-weight:750;font-size:16px;margin:9px 0}button.primary{background:var(--accent);color:#111a30;border-color:var(--accent)}button:disabled{opacity:.42}.status{padding:12px;border-radius:10px;background:#10271f;color:#a6f1d2;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:12px}.status.warn{background:#2a2111;color:#ffe0a0}.status.error{background:#30191e;color:#ffc0c8}.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.metric{padding:10px;background:#0d1628;border:1px solid var(--line);border-radius:10px}.metric small{display:block;color:var(--muted);font-size:12px}.metric strong{display:block;font-size:15px;margin-top:4px;overflow-wrap:anywhere}.note{border-left:3px solid #8797f5;padding:8px 11px;background:#192641;border-radius:4px;font-size:13px;color:#c5d0e7;line-height:1.5}.control{padding:9px 0;color:var(--muted);font-size:14px}.control input{width:100%;accent-color:#8d9dff;margin-top:9px}a{color:#b8c3ff}@media(max-width:480px){.grid{grid-template-columns:1fr 1fr}}
+</style></head><body>
+<header>RoomAI / RGB-D fusion · test 24 · depth-first + optional RGB</header><main>
+<section class="card"><h2>Wat testen we?</h2><p class="muted">Deze test gebruikt maximaal 45.000 overlaypunten, de oorspronkelijke WebXR-diepteresolutie; RGB-kleur is optioneel. De geometrie-overlay blijft begrensd door het aantal echte dieptemetingen. Voxels zijn 1 cm. De meetposities worden per frame licht verschoven binnen hun rastercellen. Daardoor worden de horizontale en verticale rasterlijnen minder dominant en kunnen opeenvolgende frames tussenliggende plekken bemonsteren. De 3D-diepte blijft afkomstig van WebXR.</p><div class="note">De camera-toegang is een experimentele WebXR-functie. Deze test gebruikt echte WebXR-diepte. RGB-camera is optioneel; zonder RGB worden dieptepunten neutraal gekleurd weergegeven. Als Chrome of het toestel deze functie niet aanbiedt, meldt de test dat expliciet. We tonen dan geen nep-kleuren of gesimuleerde cameradata. De bestaande AR-overlay-test blijft onaangeroerd.</div></section>
+<section class="card"><h2>1 · Start AR en scan</h2><p class="muted">Open in Chrome op Android. Sta de AR/cameratoestemming toe. Beweeg langzaam door de kamer en richt op muren, vloer en meubels.</p><button class="primary" id="start">Start RGB-D Fusion 25</button><button id="stopScan" disabled>Stop scannen · overlay behouden</button><button id="end" disabled>Beëindig AR-sessie</button><div class="status" id="status">Nog niet gestart.</div></section>
+<section class="card"><h2>2 · Gekleurde AR-overlay</h2><p class="muted">Na het scannen blijven de punten in dezelfde AR-sessie staan. Beweeg je telefoon om te controleren of de kleuren op de juiste oppervlakken blijven liggen.</p><button id="toggle" disabled>Overlay tonen / verbergen</button><div class="control">Transparantie <strong id="opacityValue">100%</strong><input id="opacity" type="range" min="10" max="100" value="100"></div><div class="control">Puntdiameter in de ruimte <strong id="sizeValue">28 mm</strong><input id="pointSize" type="range" min="8" max="40" value="28"></div><button id="clear" disabled>Wis puntenwolk</button><div class="note">v23 gebruikt strengere occupancy-drempels om te voorkomen dat enkele bijna-identieke frames al als zekerheid tellen. TSDF-surfelpunten zonder echte RGB-koppeling worden niet meer blauw getekend; de zichtbare kleurpunten komen uit de RGB-camera. v25 test gecontroleerde opruiming: punten kunnen pas vervallen na drie afzonderlijke, voldoende verplaatste kijkposities die aantonen dat de ruimte op die plek vrij is. Dit is conservatief en kan achterblijvende punten geven; occlusie alleen verwijdert nooit punten. De kleur wordt uit de camera-textuur van hetzelfde XR-frame gelezen. Herhaalde metingen in een voxel worden gewogen gemiddeld. Punten worden kleiner naarmate ze verder weg staan, zoals een vaste fysieke grootte in de echte wereld. Dit corrigeert nog geen drift of globale posefouten.</div></section>
+<section class="card"><h2>3 · Rust/WASM-engine controleren</h2><p class="muted">Deze controle laadt de gecompileerde Rust-module en integreert een kleine synthetische vlakke dieptekaart. Dit controleert de WASM-build en de TSDF-kern, niet de kwaliteit van een echte kamerscan.</p><button id="wasmTest">Test lokale Rust/WASM-engine</button><div class="status" id="wasmStatus">Nog niet getest.</div></section>
+<section class="card"><h2>4 · Sensor- en scaninformatie</h2><div class="grid">
+<div class="metric"><small>AR-frames</small><strong id="frames">0</strong></div><div class="metric"><small>Diepteframes</small><strong id="captures">0</strong></div>
+<div class="metric"><small>3D-kleurpunten</small><strong id="points">0</strong></div><div class="metric"><small>Dieptekaart</small><strong id="resolution">—</strong></div>
+<div class="metric"><small>RGB-camera</small><strong id="cameraStatus">Niet getest</strong></div><div class="metric"><small>Cameraresolutie</small><strong id="cameraResolution">—</strong></div>
+<div class="metric"><small>Breedte X</small><strong id="extentX">—</strong></div><div class="metric"><small>Diepte Z</small><strong id="extentZ">—</strong></div><div class="metric"><small>Overlay-voxel</small><strong>10 mm</strong></div><div class="metric"><small>Rust TSDF</small><strong id="tsdfStatus">Nog niet geladen</strong></div><div class="metric"><small>Occupancy-map</small><strong id="occupancyStatus">Nog niet geladen</strong></div><div class="metric"><small>Mediaan buurafstand</small><strong id="spacingMedian">—</strong></div><div class="metric"><small>Buurafstand P10–P90</small><strong id="spacingRange">—</strong></div></div>
+<button id="download" disabled>Download gekleurde puntenwolk (PLY)</button><div class="status" id="quality">Fusion 25 · native depth + TSDF + conservatievere occupancy-map wacht op scan.</div><button id="bundleDownload" disabled>Download RoomAI RGB-D dataset (.zip)</button><button id="poseDownload" disabled>Download trackingdiagnose (.csv)</button><p class="muted">Het pakket bevat afzonderlijke RGB-PNGs, metrische WebXR-dieptekaarten op de native dieptekaartresolutie, camerakalibratie en poses. Dit is een experimenteel RoomAI-datasetformaat, nog geen gevalideerde native AHA-3D-input.</p></section>
+</main><canvas id="gl" style="position:fixed;inset:0;width:100vw;height:100dvh;pointer-events:none;z-index:-1"></canvas>
+<script>
+const $=id=>document.getElementById(id);
+window.addEventListener('error',e=>{const el=$('status');if(el){el.textContent='JavaScript-fout: '+(e.message||'onbekend');el.className='status error';}});
+window.addEventListener('unhandledrejection',e=>{const el=$('status');if(el){el.textContent='Onverwachte fout: '+(e.reason?.message||String(e.reason));el.className='status error';}});
+let session=null,space=null,gl=null,layer=null,program=null,buffer=null,posLoc=null,colorLoc=null,sizeLoc=null,viewLoc=null,projectionLoc=null,viewportHeightLoc=null,worldPointSizeLoc=null,alphaLoc=null;
+let tsdfWorker=null,tsdfWorkerReady=false,tsdfWorkerBusy=false,tsdfSurfaceBuffer=null,tsdfSurfaceCount=0;
+let xrBinding=null,copyProgram=null,copyBuffer=null,copyPosLoc=null,copyUvLoc=null,copySamplerLoc=null,copyTexture=null,copyFbo=null;
+let frameRecords=[],poseDiagnostics=[],bundleCaptureBusy=false,frameCount=0,captures=0,points=[],voxelIndex=new Map(),voxelCounts=[],freeEvidence=new Map(),lastCleanupPose=null,removedPoints=0,lastCapture=0,scanActive=false,overlayVisible=true,opacity=1,worldPointSize=.028,cameraSeen=false,depthSeen=false,depthAvailableNow=false,tsdfVolume=null,tsdfReady=null,tsdfError=null,tsdfIntegratedFrames=0;
+const VOXEL_LEVELS=[.01,.02,.04],MAX_POINTS=60000;
+const cellKey=(p,size)=>Math.floor(p[0]/size)+','+Math.floor(p[1]/size)+','+Math.floor(p[2]/size);
+const pointKey=(p,size)=>size.toFixed(2)+':'+cellKey(p,size);
+function rebuildVoxelIndex(){voxelIndex.clear();for(let i=0;i<points.length;i++){const size=points[i][6];voxelIndex.set(pointKey(points[i],size),i);}}let SAMPLE_W=128,SAMPLE_H=96;
+const fmt=n=>Number.isFinite(n)?n.toFixed(2):'—';
+function status(msg,kind=''){ $('status').textContent=msg;$('status').className='status '+kind; }
+$('wasmTest').addEventListener('click',async()=>{const out=$('wasmStatus');const btn=$('wasmTest');btn.disabled=true;out.className='status';out.textContent='Rust/WASM-module laden…';try{const mod=await import('./wasm/roomai_geometry.js');await mod.default();const volume=new mod.TsdfVolume(.025,.075);const width=32,height=24,depth=new Float32Array(width*height);depth.fill(1.0);const pose=new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]);const updates=volume.integrate_depth_frame(depth,width,height,25,25,15.5,11.5,pose,1);const surface=volume.surface_points(10000);out.className='status';out.textContent='WASM werkt. TSDF-updates: '+updates+' · voxels: '+volume.voxel_count()+' · oppervlakpunten: '+surface.length/3+' · frames: '+volume.frame_count()+'.';}catch(e){out.className='status error';out.textContent='WASM-test mislukt: '+(e?.message||String(e))+'. Controleer of de Rust-build al op Pages staat.';}finally{btn.disabled=false;}});
+
+function ensureTsdfWorker(){
+ if(tsdfWorker)return tsdfWorker;
+ tsdfWorker=new Worker('./tsdf-worker.js',{type:'module'});
+ tsdfWorker.onmessage=e=>{
+  const m=e.data||{};
+  if(m.type==='ready'){tsdfWorkerReady=true;$('tsdfStatus').textContent='Engine geladen in worker';}
+  else if(m.type==='integrated'){tsdfWorkerBusy=false;tsdfIntegratedFrames=m.frames;$('tsdfStatus').textContent=m.voxels.toLocaleString('nl-NL')+' voxels · '+m.frames+' frames';if(m.occupancy){$('occupancyStatus').textContent=m.occupancy[0].toLocaleString('nl-NL')+' totaal · '+m.occupancy[1].toLocaleString('nl-NL')+' vrij · '+m.occupancy[2].toLocaleString('nl-NL')+' bezet · '+m.occupancy[3].toLocaleString('nl-NL')+' onzeker';}if(m.surface){const xyz=new Float32Array(m.surface);const data=new Float32Array(xyz.length/3*6);for(let i=0;i<xyz.length/3;i++){data[i*6]=xyz[i*3];data[i*6+1]=xyz[i*3+1];data[i*6+2]=xyz[i*3+2];data[i*6+3]=.55;data[i*6+4]=.72;data[i*6+5]=1;}gl.bindBuffer(gl.ARRAY_BUFFER,tsdfSurfaceBuffer);gl.bufferData(gl.ARRAY_BUFFER,data,gl.DYNAMIC_DRAW);tsdfSurfaceCount=xyz.length/3;}if(m.frames===1||m.frames%5===0)$('quality').textContent+=' · Rust TSDF: '+m.updates+' updates · '+tsdfSurfaceCount+' oppervlakpunten';}
+  else if(m.type==='cleared'){tsdfIntegratedFrames=0;tsdfWorkerBusy=false;$('tsdfStatus').textContent='Engine gereed · 0 frames';}
+  else if(m.type==='error'){tsdfWorkerBusy=false;$('tsdfStatus').textContent='TSDF-fout: '+m.message;}
+ };
+ tsdfWorker.onerror=e=>{$('tsdfStatus').textContent='Workerfout: '+(e.message||'onbekend');tsdfWorkerBusy=false;};
+ tsdfWorker.postMessage({type:'init'});
+ return tsdfWorker;
+}
+function queueTsdfFrame(depth,width,height,Kd,c2w){
+ if(tsdfWorkerBusy)return;
+ const worker=ensureTsdfWorker();
+ if(!tsdfWorkerReady)return;
+ tsdfWorkerBusy=true;
+ const copy=depth.slice();
+ worker.postMessage({type:'integrate',depth:copy.buffer,width,height,fx:Kd[0],fy:Kd[4],cx:Kd[2],cy:Kd[5],c2w:Array.from(c2w),stride:Math.max(1,Math.ceil(Math.sqrt((width*height)/1800)))},[copy.buffer]);
+}
+function integrateLiveDepth(view,depth){
+ const dw=depth.width,dh=depth.height,z=new Float32Array(dw*dh);let valid=0;
+ for(let y=0;y<dh;y++)for(let x=0;x<dw;x++){let d=NaN;try{d=depth.getDepthInMeters((x+.5)/dw,(y+.5)/dh);}catch(e){}if(Number.isFinite(d)&&d>=.2&&d<=8){z[y*dw+x]=d;valid++;}else z[y*dw+x]=NaN;}
+ if(valid<Math.ceil(dw*dh*.15))return {valid,total:dw*dh};
+ const p=view.projectionMatrix,Kd=[p[0]*dw/2,0,(1-p[8])*dw/2,0,p[5]*dh/2,(1+p[9])*dh/2,0,0,1];
+ const xr=Array.from(view.transform.matrix),c2w=new Array(16);
+ for(let row=0;row<4;row++){c2w[row*4]=xr[row];c2w[row*4+1]=-xr[4+row];c2w[row*4+2]=-xr[8+row];c2w[row*4+3]=xr[12+row];}
+ queueTsdfFrame(z,dw,dh,Kd,c2w);return {valid,total:dw*dh};
+}
+function invert4(m){const a=Array.from({length:4},(_,r)=>[m[r],m[4+r],m[8+r],m[12+r],r===0?1:0,r===1?1:0,r===2?1:0,r===3?1:0]);for(let c=0;c<4;c++){let p=c;for(let r=c+1;r<4;r++)if(Math.abs(a[r][c])>Math.abs(a[p][c]))p=r;if(Math.abs(a[p][c])<1e-12)return null;[a[c],a[p]]=[a[p],a[c]];let d=a[c][c];for(let j=0;j<8;j++)a[c][j]/=d;for(let r=0;r<4;r++)if(r!==c){let f=a[r][c];for(let j=0;j<8;j++)a[r][j]-=f*a[c][j];}}const out=new Float32Array(16);for(let r=0;r<4;r++)for(let c=0;c<4;c++)out[c*4+r]=a[r][4+c];return out;}
+function mul4(m,v){return [m[0]*v[0]+m[4]*v[1]+m[8]*v[2]+m[12]*v[3],m[1]*v[0]+m[5]*v[1]+m[9]*v[2]+m[13]*v[3],m[2]*v[0]+m[6]*v[1]+m[10]*v[2]+m[14]*v[3],m[3]*v[0]+m[7]*v[1]+m[11]*v[2]+m[15]*v[3]];}
+function multiply(a,b){const o=new Float32Array(16);for(let c=0;c<4;c++)for(let r=0;r<4;r++)o[c*4+r]=a[r]*b[c*4]+a[4+r]*b[c*4+1]+a[8+r]*b[c*4+2]+a[12+r]*b[c*4+3];return o;}
+function reconstruct(u,v,d,invProj,cameraWorld){const q=mul4(invProj,[2*u-1,1-2*v,-1,1]);if(!Number.isFinite(q[3])||Math.abs(q[3])<1e-8)return null;const x=q[0]/q[3],y=q[1]/q[3],z=q[2]/q[3];if(z>=-1e-8)return null;const k=d/-z,cam=[x*k,y*k,-d,1],w=mul4(cameraWorld,cam);if(!w.every(Number.isFinite))return null;return [w[0],w[1],w[2]];}
+function shader(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));return s;}
+function linkProgram(vsSource,fsSource){const p=gl.createProgram();gl.attachShader(p,shader(gl.VERTEX_SHADER,vsSource));gl.attachShader(p,shader(gl.FRAGMENT_SHADER,fsSource));gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));return p;}
+async function initGL(){const canvas=$('gl');gl=canvas.getContext('webgl',{xrCompatible:true,alpha:true,antialias:false,depth:true});if(!gl)throw new Error('WebGL niet beschikbaar');await gl.makeXRCompatible();
+program=linkProgram('attribute vec3 aPosition;attribute vec3 aColor;attribute float aPointSize;uniform mat4 uView;uniform mat4 uProjection;uniform float uViewportHeight;uniform float uWorldPointSize;varying vec3 vColor;void main(){vec4 viewPos=uView*vec4(aPosition,1.0);gl_Position=uProjection*viewPos;float depth=max(0.05,-viewPos.z);gl_PointSize=clamp(aPointSize*uProjection[1][1]*uViewportHeight/(2.0*depth),1.0,18.0);vColor=aColor;}','precision mediump float;uniform float uAlpha;varying vec3 vColor;void main(){vec2 p=gl_PointCoord-vec2(0.5);if(dot(p,p)>0.25)discard;gl_FragColor=vec4(vColor,uAlpha);}');
+posLoc=gl.getAttribLocation(program,'aPosition');colorLoc=gl.getAttribLocation(program,'aColor');sizeLoc=gl.getAttribLocation(program,'aPointSize');viewLoc=gl.getUniformLocation(program,'uView');projectionLoc=gl.getUniformLocation(program,'uProjection');viewportHeightLoc=gl.getUniformLocation(program,'uViewportHeight');worldPointSizeLoc=gl.getUniformLocation(program,'uWorldPointSize');alphaLoc=gl.getUniformLocation(program,'uAlpha');buffer=gl.createBuffer();tsdfSurfaceBuffer=gl.createBuffer();
+copyProgram=linkProgram('attribute vec2 aPos;attribute vec2 aUv;varying vec2 vUv;void main(){gl_Position=vec4(aPos,0.0,1.0);vUv=aUv;}','precision mediump float;uniform sampler2D uCamera;varying vec2 vUv;void main(){gl_FragColor=texture2D(uCamera,vUv);}');
+copyPosLoc=gl.getAttribLocation(copyProgram,'aPos');copyUvLoc=gl.getAttribLocation(copyProgram,'aUv');copySamplerLoc=gl.getUniformLocation(copyProgram,'uCamera');copyBuffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,copyBuffer);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,0,0,1,-1,1,0,-1,1,0,1,1,1,1,1]),gl.STATIC_DRAW);
+copyTexture=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,copyTexture);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,SAMPLE_W,SAMPLE_H,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+copyFbo=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,copyFbo);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,copyTexture,0);if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw new Error('RGB-kleurbuffer niet compleet');gl.bindFramebuffer(gl.FRAMEBUFFER,null);}
+function copyCameraPixels(view){if(!xrBinding||!view.camera)return null;const cameraTexture=xrBinding.getCameraImage(view.camera);if(!cameraTexture)return null;gl.bindFramebuffer(gl.FRAMEBUFFER,copyFbo);gl.viewport(0,0,SAMPLE_W,SAMPLE_H);gl.disable(gl.DEPTH_TEST);gl.disable(gl.BLEND);gl.useProgram(copyProgram);gl.bindBuffer(gl.ARRAY_BUFFER,copyBuffer);gl.enableVertexAttribArray(copyPosLoc);gl.vertexAttribPointer(copyPosLoc,2,gl.FLOAT,false,16,0);gl.enableVertexAttribArray(copyUvLoc);gl.vertexAttribPointer(copyUvLoc,2,gl.FLOAT,false,16,8);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,cameraTexture);gl.uniform1i(copySamplerLoc,0);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);const pixels=new Uint8Array(SAMPLE_W*SAMPLE_H*4);gl.readPixels(0,0,SAMPLE_W,SAMPLE_H,gl.RGBA,gl.UNSIGNED_BYTE,pixels);return pixels;}
+function configureSampling(view){
+ const vp=layer.getViewport(view);if(!vp||!vp.width||!vp.height)return;
+ // Keep the capture aspect ratio identical to the XR view; never stretch a portrait camera into 4:3.
+ const aspect=vp.width/vp.height,sourceMax=Math.max(view.camera?.width||vp.width,view.camera?.height||vp.height),maxDim=Math.min(768,Math.max(512,sourceMax));
+ let w,h;if(aspect>=1){w=maxDim;h=Math.max(32,Math.round(maxDim/aspect));}else{h=maxDim;w=Math.max(32,Math.round(maxDim*aspect));}
+ if(w===SAMPLE_W&&h===SAMPLE_H)return;
+ SAMPLE_W=w;SAMPLE_H=h;
+ gl.bindTexture(gl.TEXTURE_2D,copyTexture);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,SAMPLE_W,SAMPLE_H,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+ gl.bindFramebuffer(gl.FRAMEBUFFER,copyFbo);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,copyTexture,0);
+ gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+ $('quality').textContent='Opnameresolutie aangepast aan AR-viewport: '+SAMPLE_W+' × '+SAMPLE_H+' ('+aspect.toFixed(3)+').';
+}
+function updateSpacingDiagnostics(){const medianEl=$('spacingMedian'),rangeEl=$('spacingRange');if(points.length<2){medianEl.textContent='—';rangeEl.textContent='—';return;}const stride=Math.max(1,Math.ceil(points.length/320)),sample=[];for(let i=0;i<points.length;i+=stride)sample.push(points[i]);const nearest=[];for(let i=0;i<sample.length;i++){const a=sample[i];let best=Infinity;for(let j=0;j<sample.length;j++){if(i===j)continue;const b=sample[j],dx=a[0]-b[0],dy=a[1]-b[1],dz=a[2]-b[2],d=dx*dx+dy*dy+dz*dz;if(d<best)best=d;}if(Number.isFinite(best))nearest.push(Math.sqrt(best)*1000);}nearest.sort((a,b)=>a-b);const q=p=>nearest[Math.min(nearest.length-1,Math.floor((nearest.length-1)*p))];medianEl.textContent=q(.5).toFixed(1)+' mm';rangeEl.textContent=q(.1).toFixed(1)+'–'+q(.9).toFixed(1)+' mm';}
+function refreshBuffer(){if(!gl||!buffer)return;const data=new Float32Array(points.length*8);for(let i=0;i<points.length;i++){data.set([points[i][0],points[i][1],points[i][2],points[i][3],points[i][4],points[i][5],points[i][7],0],i*8);}gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW);$('points').textContent=points.length;$('download').disabled=!points.length;$('toggle').disabled=!points.length;$('clear').disabled=!points.length;updateExtents();updateSpacingDiagnostics();}
+function updateExtents(){if(!points.length){$('extentX').textContent='—';$('extentZ').textContent='—';return;}let ax=Infinity,bx=-Infinity,az=Infinity,bz=-Infinity;for(const p of points){ax=Math.min(ax,p[0]);bx=Math.max(bx,p[0]);az=Math.min(az,p[2]);bz=Math.max(bz,p[2]);}$('extentX').textContent=fmt(bx-ax)+' m';$('extentZ').textContent=fmt(bz-az)+' m';}
+function drawOverlay(pose){if(!overlayVisible||(!points.length&&!tsdfSurfaceCount)||!program)return;gl.useProgram(program);if(opacity<.999){gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);}else gl.disable(gl.BLEND);gl.enable(gl.DEPTH_TEST);gl.depthMask(true);for(const view of pose.views){const viewInv=invert4(view.transform.matrix);if(!viewInv)continue;const v=layer.getViewport(view);if(!v)continue;gl.viewport(v.x,v.y,v.width,v.height);gl.uniformMatrix4fv(viewLoc,false,viewInv);gl.uniformMatrix4fv(projectionLoc,false,view.projectionMatrix);gl.uniform1f(viewportHeightLoc,v.height);gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.enableVertexAttribArray(posLoc);gl.vertexAttribPointer(posLoc,3,gl.FLOAT,false,32,0);gl.enableVertexAttribArray(colorLoc);gl.vertexAttribPointer(colorLoc,3,gl.FLOAT,false,32,12);gl.enableVertexAttribArray(sizeLoc);gl.vertexAttribPointer(sizeLoc,1,gl.FLOAT,false,32,24);gl.uniform1f(alphaLoc,opacity);gl.drawArrays(gl.POINTS,0,Math.min(points.length,MAX_POINTS));/* TSDF surface surfels are intentionally not drawn: they have no RGB association yet, and the old blue tint falsely suggested measured surface colour. */}}
+function cleanupAgainstDepth(view,depth){
+ if(points.length<100)return 0;
+ const invCamera=invert4(view.transform.matrix);if(!invCamera)return 0;
+ const pose=Array.from(view.transform.matrix),position=[pose[12],pose[13],pose[14]];
+ let moved=false;
+ if(lastCleanupPose){const dx=position[0]-lastCleanupPose.position[0],dy=position[1]-lastCleanupPose.position[1],dz=position[2]-lastCleanupPose.position[2];let trace=0;for(let r=0;r<3;r++)for(let c=0;c<3;c++)trace+=lastCleanupPose.matrix[c*4+r]*pose[c*4+r];const angle=Math.acos(Math.max(-1,Math.min(1,(trace-1)/2)));moved=Math.hypot(dx,dy,dz)>=.035||angle>=5*Math.PI/180;}else moved=true;
+ if(!moved)return 0;lastCleanupPose={position,matrix:pose};
+ const stride=Math.max(1,Math.ceil(points.length/3500)),remove=[];
+ for(let i=0;i<points.length;i+=stride){const p=points[i],cam=mul4(invCamera,[p[0],p[1],p[2],1]);if(!cam.every(Number.isFinite)||cam[2]>=-.15)continue;const clip=mul4(view.projectionMatrix,cam);if(!Number.isFinite(clip[3])||clip[3]<=0)continue;const u=(clip[0]/clip[3]+1)*.5,v=(1-clip[1]/clip[3])*.5;if(u<.015||u>.985||v<.015||v>.985)continue;let observed=NaN;try{observed=depth.getDepthInMeters(u,v);}catch(e){}const pointDepth=-cam[2];if(!Number.isFinite(observed)||observed<pointDepth+.12)continue;const key=pointKey(p,p[6]),count=(freeEvidence.get(key)||0)+1;freeEvidence.set(key,count);if(count>=3)remove.push(i);}
+ for(let n=remove.length-1;n>=0;n--){const i=remove[n],p=points[i];freeEvidence.delete(pointKey(p,p[6]));points.splice(i,1);voxelCounts.splice(i,1);}
+ if(remove.length){rebuildVoxelIndex();removedPoints+=remove.length;}return remove.length;
+}
+function addFramePoints(view,depth,pixels){
+ const inv=invert4(view.projectionMatrix);if(!inv)return {added:0,merged:0,replaced:0,capped:0};
+ const cols=depth.width,rows=depth.height;let added=0,merged=0,replaced=0,capped=0;
+ const sampleStride=Math.max(1,Math.ceil(Math.sqrt((cols*rows)/5000)));
+ for(let gy=0;gy<rows;gy+=sampleStride)for(let gx=0;gx<cols;gx+=sampleStride){
+  const jx=(Math.sin((gx+1)*127.1+(gy+1)*311.7+captures*74.7)*43758.5453)%1,jy=(Math.sin((gx+1)*269.5+(gy+1)*183.3+captures*19.1)*24634.6345)%1;
+  const u=(gx+.5+(jx-Math.floor(jx)-.5)*.8)/cols,v=(gy+.5+(jy-Math.floor(jy)-.5)*.8)/rows;
+  let d=NaN;try{d=depth.getDepthInMeters(u,v);}catch(e){}if(!Number.isFinite(d)||d<.2||d>8)continue;
+  const p=reconstruct(u,v,d,inv,view.transform.matrix);if(!p)continue;
+  const size=d>3?VOXEL_LEVELS[2]:d>1.5?VOXEL_LEVELS[1]:VOXEL_LEVELS[0];
+  const px=Math.min(SAMPLE_W-1,Math.floor(u*SAMPLE_W)),py=Math.min(SAMPLE_H-1,Math.floor(v*SAMPLE_H)),idx=((SAMPLE_H-1-py)*SAMPLE_W+px)*4;
+  const r=pixels?pixels[idx]/255:.78,g=pixels?pixels[idx+1]/255:.82,b=pixels?pixels[idx+2]/255:.88;if(!Number.isFinite(r+g+b))continue;
+  const key=pointKey(p,size),existing=voxelIndex.get(key);
+  if(existing!==undefined){const n=voxelCounts[existing],nn=n+1,q=points[existing],w=1/nn;q[0]+=(p[0]-q[0])*w;q[1]+=(p[1]-q[1])*w;q[2]+=(p[2]-q[2])*w;q[3]+=(r-q[3])*w;q[4]+=(g-q[4])*w;q[5]+=(b-q[5])*w;voxelCounts[existing]=nn;merged++;continue;}
+  // A finer observation replaces a coarser parent cell, never the reverse.
+  let blockedByFine=false;
+  for(const fine of VOXEL_LEVELS){if(fine>=size)continue;const parentKey=pointKey(p,fine),fineIndex=voxelIndex.get(parentKey);if(fineIndex!==undefined){blockedByFine=true;break;}}
+  if(blockedByFine)continue;
+  let replacedIndices=[];
+  for(const coarse of VOXEL_LEVELS){if(coarse<=size)continue;const coarseIndex=voxelIndex.get(pointKey(p,coarse));if(coarseIndex!==undefined)replacedIndices.push(coarseIndex);}
+  for(let n=replacedIndices.length-1;n>=0;n--){const ri=replacedIndices[n],old=points[ri];voxelIndex.delete(pointKey(old,old[6]));points.splice(ri,1);voxelCounts.splice(ri,1);replaced++;rebuildVoxelIndex();}
+  if(points.length>=MAX_POINTS){capped++;continue;}
+  voxelIndex.set(key,points.length);voxelCounts.push(1);points.push([p[0],p[1],p[2],r,g,b,size,size*1.35]);added++;
+ }
+ return {added,merged,replaced,capped};
+}
+
+async function captureBundleFrame(view,depth,pixels,t){
+ if(frameRecords.length>=24)return;
+ const w=SAMPLE_W,h=SAMPLE_H,dw=depth.width,dh=depth.height;
+ // Preserve native WebXR depth dimensions; RGB is captured separately at higher resolution.
+ const z=new Float32Array(dw*dh);let validDepth=0;
+ for(let y=0;y<dh;y++)for(let x=0;x<dw;x++){
+  let d=NaN;try{d=depth.getDepthInMeters((x+.5)/dw,(y+.5)/dh);}catch(e){}
+  if(Number.isFinite(d)&&d>=.2&&d<=8){z[y*dw+x]=d;validDepth++;}else z[y*dw+x]=NaN;
+ }
+ const xr=Array.from(view.transform.matrix),c2w=new Array(16);
+ // OpenXR camera axes (right, up, backward) -> OpenCV camera axes (right, down, forward).
+ for(let row=0;row<4;row++){c2w[row*4+0]=xr[row];c2w[row*4+1]=-xr[4+row];c2w[row*4+2]=-xr[8+row];c2w[row*4+3]=xr[12+row];}
+ const p=view.projectionMatrix;
+ const K=[p[0]*w/2,0,(1-p[8])*w/2,0,p[5]*h/2,(1+p[9])*h/2,0,0,1];
+ const Kd=[p[0]*dw/2,0,(1-p[8])*dw/2,0,p[5]*dh/2,(1+p[9])*dh/2,0,0,1];
+ // RGB conversion may be asynchronous; depth and pose have already been copied.
+ const rgba=new Uint8ClampedArray(w*h*4);
+ for(let y=0;y<h;y++){const srcY=h-1-y;for(let x=0;x<w;x++){const si=(srcY*w+x)*4,di=(y*w+x)*4;rgba[di]=pixels[si];rgba[di+1]=pixels[si+1];rgba[di+2]=pixels[si+2];rgba[di+3]=255;}}
+ const c=document.createElement('canvas');c.width=w;c.height=h;const cx=c.getContext('2d');cx.putImageData(new ImageData(rgba,w,h),0,0);
+ const png=await new Promise(resolve=>c.toBlob(resolve,'image/png'));if(!png)return;
+ if(validDepth<Math.ceil(dw*dh*.15)){$('quality').textContent='Frame overgeslagen: te weinig geldige diepte ('+validDepth+'/'+(dw*dh)+').';return;}
+ const index=frameRecords.length;
+ if(index>0){
+  const prev=frameRecords[index-1].c2w;
+  const dx=c2w[3]-prev[3],dy=c2w[7]-prev[7],dz=c2w[11]-prev[11];
+  let trace=0;for(let row=0;row<3;row++)for(let col=0;col<3;col++)trace+=prev[row*4+col]*c2w[row*4+col];
+  const cosine=Math.max(-1,Math.min(1,(trace-1)/2));
+  poseDiagnostics.push({from:index-1,to:index,translation_m:Math.hypot(dx,dy,dz),rotation_deg:Math.acos(cosine)*180/Math.PI,valid_depth_fraction:validDepth/(dw*dh)});
+ }else poseDiagnostics.push({from:null,to:0,translation_m:0,rotation_deg:0,valid_depth_fraction:validDepth/(dw*dh)});
+ frameRecords.push({index,timestamp:t/1000,png,depth:z,depthWidth:dw,depthHeight:dh,c2w,intrinsics:K,depthIntrinsics:Kd,rgbWidth:w,rgbHeight:h,validDepth});
+ $('poseDownload').disabled=false;
+ $('bundleDownload').disabled=false;
+ $('quality').textContent += ' · exportdiepte '+validDepth+'/'+(dw*dh)+' geldig';
+}
+function crc32(bytes){let c=0xffffffff;for(let i=0;i<bytes.length;i++){c^=bytes[i];for(let k=0;k<8;k++)c=(c>>>1)^((c&1)?0xedb88320:0);}return (c^0xffffffff)>>>0;}
+function zipStore(files){
+ const enc=new TextEncoder(),locals=[],centrals=[];let offset=0;
+ for(const f of files){const name=enc.encode(f.name),data=f.data instanceof Uint8Array?f.data:new Uint8Array(f.data),crc=crc32(data),lh=new Uint8Array(30+name.length),lv=new DataView(lh.buffer);
+ lv.setUint32(0,0x04034b50,true);lv.setUint16(4,20,true);lv.setUint16(6,0x0800,true);lv.setUint16(8,0,true);lv.setUint32(14,crc,true);lv.setUint32(18,data.length,true);lv.setUint32(22,data.length,true);lv.setUint16(26,name.length,true);lh.set(name,30);locals.push(lh,data);
+ const ch=new Uint8Array(46+name.length),cv=new DataView(ch.buffer);cv.setUint32(0,0x02014b50,true);cv.setUint16(4,20,true);cv.setUint16(6,20,true);cv.setUint16(8,0x0800,true);cv.setUint16(10,0,true);cv.setUint32(16,crc,true);cv.setUint32(20,data.length,true);cv.setUint32(24,data.length,true);cv.setUint16(28,name.length,true);cv.setUint32(42,offset,true);ch.set(name,46);centrals.push(ch);offset+=lh.length+data.length;
+ }
+ const centralSize=centrals.reduce((a,b)=>a+b.length,0),end=new Uint8Array(22),ev=new DataView(end.buffer);ev.setUint32(0,0x06054b50,true);ev.setUint16(8,files.length,true);ev.setUint16(10,files.length,true);ev.setUint32(12,centralSize,true);ev.setUint32(16,offset,true);
+ return new Blob([...locals,...centrals,end],{type:'application/zip'});
+}
+async function downloadBundle(){
+ if(!frameRecords.length){status('Nog geen RGB-D-opnamen beschikbaar. Scan eerst.','warn');return;}
+ $('bundleDownload').disabled=true;status('RoomAI RGB-D dataset samenstellen…');
+ const files=[],obs=[],cams=[],inputIndices=[],inputTimes=[];
+ for(const f of frameRecords){
+  const id=f.index.toString().padStart(4,'0'),imagePath='frames/'+id+'.png',depthPath='depth/'+id+'.f32';
+  files.push({name:imagePath,data:new Uint8Array(await f.png.arrayBuffer())});
+  const db=new Uint8Array(f.depth.length*4),dv=new DataView(db.buffer);for(let i=0;i<f.depth.length;i++)dv.setFloat32(i*4,f.depth[i],true);
+  files.push({name:depthPath,data:db});
+  obs.push({slot:f.index,timeline_frame:f.index+1,source_frame:f.index,timestamp_seconds:f.timestamp,path:imagePath,depth_path:depthPath,rgb_size_wh:[f.rgbWidth,f.rgbHeight],depth_size_wh:[f.depthWidth,f.depthHeight]});
+  cams.push({source_frame:f.index,c2w:f.c2w,intrinsics_rgb:[f.intrinsics.slice(0,3),f.intrinsics.slice(3,6),f.intrinsics.slice(6,9)],intrinsics_depth:[f.depthIntrinsics.slice(0,3),f.depthIntrinsics.slice(3,6),f.depthIntrinsics.slice(6,9)],rgb_size_wh:[f.rgbWidth,f.rgbHeight],depth_size_wh:[f.depthWidth,f.depthHeight]});
+  inputIndices.push(f.index);inputTimes.push(f.timestamp);
+ }
+ const observations={source_kind:'posed_rgb_sequence',rgb_capture_policy:'up to 768px long edge; depth stored at native WebXR dimensions',frames:obs};
+ const cameras={calibration_mode:'per_frame',units:'m',intrinsics_source:'WebXR projection matrix scaled separately to RGB and native depth grids',world_transform:[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],frames:cams};
+ files.push({name:'observations.json',data:new TextEncoder().encode(JSON.stringify(observations,null,2))});
+ files.push({name:'cameras.json',data:new TextEncoder().encode(JSON.stringify(cameras,null,2))});
+ files.push({name:'tracking_diagnostics.json',data:new TextEncoder().encode(JSON.stringify({method:'consecutive camera-pose deltas from WebXR viewer transforms; not ICP and not a pose-accuracy measurement',pairs:poseDiagnostics},null,2))});
+ files.push({name:'README.txt',data:new TextEncoder().encode('RoomAI RGB-D capture pack for AHA-3D conversion\nUnits: meters. Depth is WebXR getDepthInMeters optical-Z. RGB is captured at up to 768 px long edge; depth is stored at native WebXR depth dimensions. Camera poses are converted to OpenCV camera axes (right, down, forward).\nRun convert_roomai_bundle.py from the extracted folder to create inputs.npz, predictions.npz and reference_samples.npz.\nThis is sensor capture data, not a completed or validated AHA-3D reconstruction. tracking_diagnostics.json contains consecutive WebXR pose deltas only; it is not ICP and does not prove pose accuracy.\n')});
+ const blob=zipStore(files),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='roomai-aha3d-capture.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),5000);
+ $('bundleDownload').disabled=false;status('Opnamepakket aangemaakt: '+frameRecords.length+' RGB-D-frames. Download de converter apart uit de RoomAI repository.','');
+}
+
+function onFrame(t,frame){if(!session)return;session.requestAnimationFrame(onFrame);const pose=frame.getViewerPose(space);if(!pose)return;frameCount++;$('frames').textContent=frameCount;
+const view=pose.views[0];let liveDepth=null;try{liveDepth=frame.getDepthInformation(view);}catch(e){}depthAvailableNow=!!(scanActive&&liveDepth);if(scanActive&&t-lastCapture>900){configureSampling(view);const depth=liveDepth;
+if(depth){depthSeen=true;let tsdfInfo={valid:0,total:depth.width*depth.height};try{tsdfInfo=integrateLiveDepth(view,depth);}catch(e){$('tsdfStatus').textContent='Integratie niet actief';}let pixels=null;try{pixels=copyCameraPixels(view);}catch(e){$('cameraStatus').textContent='Niet beschikbaar';}
+const removed=cleanupAgainstDepth(view,depth);const result=addFramePoints(view,depth,pixels);captures++;lastCapture=t;$('captures').textContent=captures;$('resolution').textContent=depth.width+' × '+depth.height;
+if(pixels){cameraSeen=true;$('cameraStatus').textContent='Actief';$('cameraResolution').textContent=(view.camera?.width||'?')+' × '+(view.camera?.height||'?');if(!bundleCaptureBusy){bundleCaptureBusy=true;captureBundleFrame(view,depth,pixels,t).catch(e=>{$('quality').textContent='Bundle-opnamefout: '+e.message;}).finally(()=>{bundleCaptureBusy=false;});}}
+else{$('cameraStatus').textContent='Niet beschikbaar · diepte-only';$('quality').textContent='Diepte-only frame '+captures+' · RGB-camera niet toegankelijk; neutrale punten worden getoond.';}
+if(captures%2===0||!pixels)refreshBuffer();else $('points').textContent=points.length;
+if(pixels)$('quality').textContent='Fusion-frame '+captures+' · '+result.added+' nieuwe voxels · '+result.merged+' metingen samengevoegd · '+points.length+' punten · adaptieve voxels 1/2/4 cm · vervangen '+result.replaced+' grof · opgeruimd '+removed+' (totaal '+removedPoints+')'+(result.capped?' · limiet bereikt':'')+'.';
+}else{$('cameraStatus').textContent='Wachten op diepte';$('quality').textContent='Geen WebXR-diepte beschikbaar in dit frame. Er wordt bewust geen 3D-geometrie verzonnen. Controleer of depth-sensing door Chrome/ARCore wordt aangeboden.';lastCapture=t;}}
+gl.bindFramebuffer(gl.FRAMEBUFFER,layer.framebuffer);gl.clearColor(0,0,0,0);gl.clearDepth(1);gl.clear(gl.DEPTH_BUFFER_BIT|gl.COLOR_BUFFER_BIT);drawOverlay(pose);}
+async function start(){if(!navigator.xr){status('WebXR ontbreekt. Open deze pagina in Chrome op Android.','error');return;}$('start').disabled=true;status('WebXR-AR en RGB-cameratoegang aanvragen…');try{const init={requiredFeatures:['local'],optionalFeatures:['depth-sensing','camera-access'],depthSensing:{usagePreference:['cpu-optimized'],dataFormatPreference:['luminance-alpha','float32']}};const sessionRequest=navigator.xr.requestSession('immersive-ar',init);await initGL();session=await sessionRequest;layer=new XRWebGLLayer(session,gl,{alpha:true,depth:true,stencil:false,antialias:false});session.updateRenderState({baseLayer:layer});space=await session.requestReferenceSpace('local');if(typeof XRWebGLBinding!=='undefined'){try{xrBinding=new XRWebGLBinding(session,gl);}catch(e){xrBinding=null;}}else xrBinding=null;points=[];voxelIndex.clear();voxelCounts=[];freeEvidence.clear();lastCleanupPose=null;removedPoints=0;frameRecords=[];poseDiagnostics=[];if(tsdfWorker)tsdfWorker.postMessage({type:'clear'});tsdfSurfaceCount=0;tsdfIntegratedFrames=0;$('tsdfStatus').textContent=tsdfWorker?'Engine resetten…':'Nog niet geladen';$('bundleDownload').disabled=true;$('poseDownload').disabled=true;frameCount=0;captures=0;lastCapture=0;scanActive=true;overlayVisible=true;cameraSeen=false;depthSeen=false;refreshBuffer();$('frames').textContent='0';$('captures').textContent='0';$('resolution').textContent='—';$('cameraStatus').textContent=xrBinding?'Binding beschikbaar':'Binding ontbreekt';$('cameraResolution').textContent='—';$('stopScan').disabled=false;$('end').disabled=false;$('toggle').disabled=true;$('clear').disabled=true;const granted=Array.from(session.enabledFeatures||[]);status('AR gestart. Toegekende functies: '+(granted.join(', ')||'niet gerapporteerd')+'. Scan loopt.');session.addEventListener('end',()=>{refreshBuffer();session=null;scanActive=false;depthAvailableNow=false;$('start').disabled=false;$('stopScan').disabled=true;$('end').disabled=true;refreshBuffer();status('AR-sessie beëindigd. '+points.length+' gekleurde punten verzameld.');});session.requestAnimationFrame(onFrame);}catch(e){if(session){try{await session.end();}catch(_){}}session=null;$('start').disabled=false;status('AR-start mislukt: '+(e.message||e),'error');}}
+$('start').addEventListener('click',start);
+$('bundleDownload').addEventListener('click',downloadBundle);
+$('poseDownload').addEventListener('click',()=>{const rows=['from,to,translation_m,rotation_deg,valid_depth_fraction',...poseDiagnostics.map(p=>[p.from??'',p.to,p.translation_m.toFixed(5),p.rotation_deg.toFixed(3),p.valid_depth_fraction.toFixed(4)].join(','))];const blob=new Blob([rows.join('\n')+'\n'],{type:'text/csv'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='roomai-tracking-diagnostics.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);});
+$('stopScan').addEventListener('click',()=>{scanActive=false;depthAvailableNow=false;refreshBuffer();$('stopScan').disabled=true;$('quality').textContent='Fusion-scan gestopt. AR-tracking blijft actief.';status('Scannen gestopt · AR-tracking blijft actief.');});
+$('end').addEventListener('click',async()=>{if(session)await session.end();});
+$('toggle').addEventListener('click',()=>{overlayVisible=!overlayVisible;status(overlayVisible?'Overlay zichtbaar.':'Overlay verborgen.');});
+$('clear').addEventListener('click',()=>{points=[];voxelIndex.clear();voxelCounts=[];freeEvidence.clear();lastCleanupPose=null;removedPoints=0;if(tsdfWorker)tsdfWorker.postMessage({type:'clear'});tsdfIntegratedFrames=0;$('tsdfStatus').textContent=tsdfWorker?'Engine resetten…':'Nog niet geladen';refreshBuffer();status('Puntenwolk en TSDF gewist. AR-sessie blijft actief.');});
+$('opacity').addEventListener('input',e=>{opacity=Number(e.target.value)/100;$('opacityValue').textContent=e.target.value+'%';});
+$('pointSize').addEventListener('input',e=>{worldPointSize=Number(e.target.value)/1000;$('sizeValue').textContent=e.target.value+' mm';});
+$('download').addEventListener('click',()=>{const header='ply\nformat ascii 1.0\ncomment RoomAI RGB-D Fusion 25; voxel fusion; units meters\nelement vertex '+points.length+'\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n';const body=points.map(p=>p.slice(0,3).map(v=>v.toFixed(5)).join(' ')+' '+p.slice(3,6).map(v=>Math.round(v*255)).join(' ')).join('\n');const blob=new Blob([header+body+'\n'],{type:'application/octet-stream'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='roomai-rgbd-fusion-25.ply';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);});
+</script></body></html>
