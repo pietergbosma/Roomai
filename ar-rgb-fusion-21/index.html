@@ -173,7 +173,7 @@ async function start(){if(!navigator.xr){status('WebXR ontbreekt. Open deze pagi
 $('start').addEventListener('click',start);
 $('bundleDownload').addEventListener('click',downloadBundle);
 $('poseDownload').addEventListener('click',()=>{const rows=['from,to,translation_m,rotation_deg,valid_depth_fraction',...poseDiagnostics.map(p=>[p.from??'',p.to,p.translation_m.toFixed(5),p.rotation_deg.toFixed(3),p.valid_depth_fraction.toFixed(4)].join(','))];const blob=new Blob([rows.join('\n')+'\n'],{type:'text/csv'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='roomai-tracking-diagnostics.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);});
-$('stopScan').addEventListener('click',()=>{scanActive=false;refreshBuffer();$('stopScan').disabled=true;$('quality').textContent='Fusion-scan gestopt. AR-tracking blijft actief.';status('Scannen gestopt · AR-tracking blijft actief.');});
+$('stopScan').addEventListener('click',()=>{scanActive=false;depthAvailableNow=false;refreshBuffer();$('stopScan').disabled=true;$('quality').textContent='Fusion-scan gestopt. AR-tracking blijft actief.';status('Scannen gestopt · AR-tracking blijft actief.');});
 $('end').addEventListener('click',async()=>{if(session)await session.end();});
 $('toggle').addEventListener('click',()=>{overlayVisible=!overlayVisible;status(overlayVisible?'Overlay zichtbaar.':'Overlay verborgen.');});
 $('clear').addEventListener('click',()=>{points=[];voxelIndex.clear();voxelCounts=[];if(tsdfWorker)tsdfWorker.postMessage({type:'clear'});tsdfIntegratedFrames=0;$('tsdfStatus').textContent=tsdfWorker?'Engine resetten…':'Nog niet geladen';refreshBuffer();status('Puntenwolk en TSDF gewist. AR-sessie blijft actief.');});
