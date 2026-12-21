@@ -138,7 +138,7 @@ jobs:
       - name: Check v45 TSDF worker syntax
         run: node --input-type=module --check < ar-rgb-fusion-45/tsdf-worker.js
       - name: Check v45 inline JavaScript syntax
-        run: sed -n '/<script>/,/<\\/script>/p' ar-rgb-fusion-45/index.html | sed '1d;$d' | node --check
+        run: sed -n '/<script>/,/<\/script>/p' ar-rgb-fusion-45/index.html | sed '1d;$d' | node --check
       - name: Configure Pages
         uses: actions/configure-pages@v5
         with:
