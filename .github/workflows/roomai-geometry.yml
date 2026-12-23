@@ -8,6 +8,7 @@ on:
     paths:
       - "roomai-geometry/**"
       - "ar-rgb-fusion-45/**"
+      - "ar-rgb-fusion-46/**"
       - ".github/workflows/roomai-geometry.yml"
   workflow_dispatch:
 permissions:
@@ -31,6 +32,12 @@ jobs:
         run: node --input-type=module --check < ar-rgb-fusion-45/tsdf-worker.js
       - name: Check v45 inline JavaScript
         run: sed -n '/<script>/,/<\/script>/p' ar-rgb-fusion-45/index.html | sed '1d;$d' | node --check
+      - name: Build v46 WebAssembly package
+        run: wasm-pack build roomai-geometry --target web --out-dir ../ar-rgb-fusion-46/wasm --no-gitignore
+      - name: Check v46 worker JavaScript
+        run: node --input-type=module --check < ar-rgb-fusion-46/tsdf-worker.js
+      - name: Check v46 inline JavaScript
+        run: sed -n '/<script>/,/<\\/script>/p' ar-rgb-fusion-46/index.html | sed '1d;$d' | node --check
       - name: Upload WASM package
         uses: actions/upload-artifact@v4
         with:
