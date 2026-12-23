@@ -37,7 +37,7 @@ jobs:
       - name: Check v46 worker JavaScript
         run: node --input-type=module --check < ar-rgb-fusion-46/tsdf-worker.js
       - name: Check v46 inline JavaScript
-        run: sed -n '/<script>/,/<\\/script>/p' ar-rgb-fusion-46/index.html | sed '1d;$d' | node --check
+        run: sed -n '/<script>/,/<\/script>/p' ar-rgb-fusion-46/index.html | sed '1d;$d' | node --check
       - name: Upload WASM package
         uses: actions/upload-artifact@v4
         with:
