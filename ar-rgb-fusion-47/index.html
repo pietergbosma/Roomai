@@ -22,7 +22,7 @@ const $=id=>document.getElementById(id);
 window.addEventListener('error',e=>{const el=$('status');if(el){el.textContent='JavaScript-fout: '+(e.message||'onbekend');el.className='status error';}});
 window.addEventListener('unhandledrejection',e=>{const el=$('status');if(el){el.textContent='Onverwachte fout: '+(e.reason?.message||String(e.reason));el.className='status error';}});
 let session=null,space=null,gl=null,layer=null,program=null,buffer=null,bgProgram=null,bgBuffer=null,posLoc=null,colorLoc=null,sizeLoc=null,viewLoc=null,projectionLoc=null,viewportHeightLoc=null,worldPointSizeLoc=null,alphaLoc=null;
-let tsdfWorker=null,tsdfWorkerReady=false,tsdfWorkerBusy=false,tsdfPendingFrame=null,tsdfQueuedFrames=0,tsdfDroppedInvalid=0,tsdfSurfaceBuffer=null,tsdfSurfaceCount=0,meshColorCache=new Map();let fusionWorker=null,fusionWorkerBusy=false,fusionWorkerReady=false,meshBuffer=null,meshCount=0,meshProgram=null,meshPosLoc=null,meshColorLoc=null,meshAlphaLoc=null;
+let tsdfWorker=null,tsdfWorkerReady=false,tsdfWorkerBusy=false,tsdfPendingFrames=[],tsdfQueuedFrames=0,tsdfDroppedInvalid=0,tsdfDroppedQueue=0,tsdfSurfaceBuffer=null,tsdfSurfaceCount=0,meshColorCache=new Map();let fusionWorker=null,fusionWorkerBusy=false,fusionWorkerReady=false,meshBuffer=null,meshCount=0,meshProgram=null,meshPosLoc=null,meshColorLoc=null,meshAlphaLoc=null;
 let xrBinding=null,copyProgram=null,copyBuffer=null,copyPosLoc=null,copyUvLoc=null,copySamplerLoc=null,copyTexture=null,copyFbo=null;
 let frameRecords=[],poseDiagnostics=[],bundleCaptureBusy=false,frameCount=0,captures=0,points=[],voxelIndex=new Map(),voxelCounts=[],freeEvidence=new Map(),lastCleanupPose=null,removedPoints=0,lastCapture=0,scanActive=false,overlayVisible=true,cameraVisible=true,opacity=1,worldPointSize=.028,cameraSeen=false,depthSeen=false,depthAvailableNow=false,tsdfVolume=null,tsdfReady=null,tsdfError=null,tsdfIntegratedFrames=0;
 const VOXEL_LEVELS=[.005,.01,.02,.04],MAX_POINTS=100000;let resolutionCounts={'.01':0,'.02':0,'.04':0};
@@ -71,14 +71,14 @@ function ensureTsdfWorker(){
     gl.bindBuffer(gl.ARRAY_BUFFER,meshBuffer);gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.DYNAMIC_DRAW);
    }
    $('tsdfStatus').textContent=m.voxels.toLocaleString('nl-NL')+' voxels · '+m.frames+' frames · '+meshCount.toLocaleString('nl-NL')+' bewaard · '+(m.added||0).toLocaleString('nl-NL')+' nieuw · '+(m.updated||0).toLocaleString('nl-NL')+' bijgewerkt · '+(m.blocks||0)+' blokken · '+(m.fullBlocks||0)+' volle blokken · '+(m.skippedBlockFull||0)+' lokaal geweigerd'+(m.cacheFull?' · totaalbudget bereikt':'');
-   $('meshStatus').textContent='Worker: '+m.frames+' frames verwerkt · '+(m.updates||0).toLocaleString('nl-NL')+' voxelupdates · '+(m.extractedTriangles||0).toLocaleString('nl-NL')+' driehoeken uit TSDF · '+(m.added||0).toLocaleString('nl-NL')+' nieuw in cache';
+   $('meshStatus').textContent='Worker: '+m.frames+' frames verwerkt · '+(m.updates||0).toLocaleString('nl-NL')+' voxelupdates · '+(m.extractedTriangles||0).toLocaleString('nl-NL')+' driehoeken uit TSDF · '+(m.added||0).toLocaleString('nl-NL')+' nieuw · wachtrij '+tsdfPendingFrames.length+'/8 · overgeslagen '+tsdfDroppedQueue;
    $('toggle').disabled=meshCount===0;$('clear').disabled=meshCount===0;
    if(m.frames===1||m.frames%5===0)$('quality').textContent='Rust TSDF · '+m.updates+' voxelupdates · '+meshCount.toLocaleString('nl-NL')+' blijvend · '+(m.extractedTriangles||0).toLocaleString('nl-NL')+' actueel · '+(m.availableTriangles||0).toLocaleString('nl-NL')+' beschikbaar in TSDF · '+(m.blocks||0)+' blokken';
    dispatchPendingTsdfFrame();
   }
   else if(m.type==='cleared'){
-   tsdfIntegratedFrames=0;tsdfWorkerBusy=false;tsdfPendingFrame=null;tsdfQueuedFrames=0;meshCount=0;meshColorCache.clear();
-   $('points').textContent='0';$('meshCounter').textContent='Mesh-cache: 0 / 720.000';$('meshStatus').textContent='Worker: gewist · wacht op diepte';
+   tsdfIntegratedFrames=0;tsdfWorkerBusy=false;tsdfPendingFrames=[];tsdfQueuedFrames=0;tsdfDroppedQueue=0;meshCount=0;meshColorCache.clear();
+   $('points').textContent='0';$('meshCounter').textContent='Mesh-cache: 0 / 720.000';$('meshStatus').textContent='Worker: gewist · wachtrij 0/8';
    $('toggle').disabled=true;$('clear').disabled=true;$('tsdfStatus').textContent='Engine gereed · 0 frames';
   }
   else if(m.type==='error'){
@@ -98,8 +98,8 @@ function ensureTsdfWorker(){
  return tsdfWorker;
 }
 function dispatchPendingTsdfFrame(){
- if(!tsdfPendingFrame||!tsdfWorkerReady||tsdfWorkerBusy||!tsdfWorker)return false;
- const frame=tsdfPendingFrame;tsdfPendingFrame=null;tsdfWorkerBusy=true;
+ if(!tsdfPendingFrames.length||!tsdfWorkerReady||tsdfWorkerBusy||!tsdfWorker)return false;
+ const frame=tsdfPendingFrames.shift();tsdfWorkerBusy=true;
  const msg={type:'integrate',depth:frame.depth.buffer,width:frame.width,height:frame.height,fx:frame.Kd[0],fy:frame.Kd[4],cx:frame.Kd[2],cy:frame.Kd[5],c2w:frame.c2w,stride:1};
  const transfers=[frame.depth.buffer];
  if(frame.rgb){msg.rgb=frame.rgb.buffer;msg.rgbWidth=frame.rgbWidth;msg.rgbHeight=frame.rgbHeight;msg.rgbK=frame.rgbK;msg.rgbC2w=frame.c2w;transfers.push(frame.rgb.buffer);}
@@ -108,10 +108,16 @@ function dispatchPendingTsdfFrame(){
 function queueTsdfFrame(depth,width,height,Kd,c2w,pixels,rgbWidth,rgbHeight,rgbK){
  const worker=ensureTsdfWorker();
  const copy=depth.slice(),rgb=pixels?new Uint8Array(pixels):null;
- tsdfPendingFrame={depth:copy,width,height,Kd:Array.from(Kd),c2w:Array.from(c2w),rgb,rgbWidth,rgbHeight,rgbK:Array.from(rgbK||[])};
+ if(tsdfPendingFrames.length>=8){
+  tsdfDroppedQueue++;
+  $('meshStatus').textContent='Wachtrij vol ('+tsdfPendingFrames.length+') · '+tsdfDroppedQueue+' nieuwe frames niet ingepland';
+  return false;
+ }
+ tsdfPendingFrames.push({depth:copy,width,height,Kd:Array.from(Kd),c2w:Array.from(c2w),rgb,rgbWidth,rgbHeight,rgbK:Array.from(rgbK||[])});
  tsdfQueuedFrames++;
- $('meshStatus').textContent='Worker: '+(tsdfWorkerReady?(tsdfWorkerBusy?'verwerkt · 1 frame wacht':'gereed · frame klaarzetten'):'opstarten · 1 frame wacht')+' · geldig diepteframe '+tsdfQueuedFrames;
- return dispatchPendingTsdfFrame()||true;
+ $('meshStatus').textContent='Worker: '+(tsdfWorkerReady?(tsdfWorkerBusy?'bezig':'gereed'):'opstarten')+' · '+tsdfPendingFrames.length+' frames in wachtrij · '+tsdfQueuedFrames+' ingepland · '+tsdfDroppedQueue+' overgeslagen';
+ dispatchPendingTsdfFrame();
+ return true;
 }
 function colorizeTsdfMesh(xyz,rgb,width,height,K,c2w,depth,depthWidth,depthHeight){
  const out=new Float32Array(xyz.length/3*6);
@@ -325,12 +331,12 @@ async function downloadBundle(){
 }
 
 function onFrame(t,frame){if(!session)return;session.requestAnimationFrame(onFrame);const pose=frame.getViewerPose(space);if(!pose)return;frameCount++;$('frames').textContent=frameCount;
-const view=pose.views[0];let liveDepth=null;try{liveDepth=frame.getDepthInformation(view);}catch(e){}depthAvailableNow=!!(scanActive&&liveDepth);if(scanActive&&t-lastCapture>900){configureSampling(view);const depth=liveDepth;
+const view=pose.views[0];let liveDepth=null;try{liveDepth=frame.getDepthInformation(view);}catch(e){}depthAvailableNow=!!(scanActive&&liveDepth);if(scanActive&&t-lastCapture>400){configureSampling(view);const depth=liveDepth;
 if(depth){depthSeen=true;let tsdfInfo={valid:0,total:depth.width*depth.height};try{$('tsdfStatus').textContent='Rust TSDF-fusie actief';}catch(e){}let pixels=null;try{pixels=copyCameraPixels(view);}catch(e){$('cameraStatus').textContent='Niet beschikbaar';}
-const tsdfInfo=integrateLiveDepth(view,depth,pixels);const queued=tsdfInfo.queued;captures++;lastCapture=t;$('captures').textContent=captures;$('resolution').textContent=depth.width+' × '+depth.height;
+tsdfInfo=integrateLiveDepth(view,depth,pixels);const queued=tsdfInfo.queued;captures++;lastCapture=t;$('captures').textContent=captures;$('resolution').textContent=depth.width+' × '+depth.height;
 if(pixels){cameraSeen=true;$('cameraStatus').textContent='Actief';$('cameraResolution').textContent=(view.camera?.width||'?')+' × '+(view.camera?.height||'?');if(!bundleCaptureBusy){bundleCaptureBusy=true;captureBundleFrame(view,depth,pixels,t).catch(e=>{$('quality').textContent='Bundle-opnamefout: '+e.message;}).finally(()=>{bundleCaptureBusy=false;});}}
 else{$('cameraStatus').textContent='Niet beschikbaar · diepte-only';$('quality').textContent='Diepte-only frame '+captures+' · RGB-camera niet toegankelijk; neutrale punten worden getoond.';}
-if(!queued)$('quality').textContent='Geen geldig diepteframe naar de TSDF-worker: '+tsdfInfo.valid+'/'+tsdfInfo.total+' geldige metingen.';
+if(!queued)$('quality').textContent='Frame niet ingepland: '+tsdfInfo.valid+'/'+tsdfInfo.total+' geldige dieptemetingen · wachtrij '+tsdfPendingFrames.length+'/8 · overgeslagen '+tsdfDroppedQueue;
 }else{$('cameraStatus').textContent='Wachten op diepte';$('quality').textContent='Geen WebXR-diepte beschikbaar in dit frame. Er wordt bewust geen 3D-geometrie verzonnen. Controleer of depth-sensing door Chrome/ARCore wordt aangeboden.';lastCapture=t;}}
 gl.bindFramebuffer(gl.FRAMEBUFFER,layer.framebuffer);gl.clearColor(0,0,0,0);gl.clearDepth(1);gl.clear(gl.DEPTH_BUFFER_BIT|gl.COLOR_BUFFER_BIT);drawOverlay(pose);}
 async function start(){if(!navigator.xr){status('WebXR ontbreekt. Open deze pagina in Chrome op Android.','error');return;}$('start').disabled=true;status('WebXR-AR en RGB-cameratoegang aanvragen…');try{const init={requiredFeatures:['local'],optionalFeatures:['depth-sensing','camera-access','dom-overlay'],domOverlay:{root:$('arOverlayRoot')},depthSensing:{usagePreference:['cpu-optimized'],dataFormatPreference:['luminance-alpha','float32']}};const sessionRequest=navigator.xr.requestSession('immersive-ar',init);await initGL();session=await sessionRequest;layer=new XRWebGLLayer(session,gl,{alpha:true,depth:true,stencil:false,antialias:false});session.updateRenderState({baseLayer:layer});space=await session.requestReferenceSpace('local');if(typeof XRWebGLBinding!=='undefined'){try{xrBinding=new XRWebGLBinding(session,gl);}catch(e){xrBinding=null;}}else xrBinding=null;points=[];voxelIndex.clear();voxelCounts=[];freeEvidence.clear();lastCleanupPose=null;removedPoints=0;fusionWorkerBusy=false;if(fusionWorker)fusionWorker.postMessage({type:'clear'});frameRecords=[];poseDiagnostics=[];if(tsdfWorker)tsdfWorker.postMessage({type:'clear'});meshColorCache.clear();tsdfSurfaceCount=0;meshCount=0;$('meshCounter').textContent='Mesh-cache: 0 / 720.000';tsdfIntegratedFrames=0;$('tsdfStatus').textContent=tsdfWorker?'Engine resetten…':'Worker start bij eerste diepteframe';$('bundleDownload').disabled=true;$('poseDownload').disabled=true;frameCount=0;captures=0;lastCapture=0;ensureTsdfWorker();scanActive=true;overlayVisible=true;cameraSeen=false;depthSeen=false;refreshBuffer();$('frames').textContent='0';$('captures').textContent='0';$('resolution').textContent='—';$('cameraStatus').textContent=xrBinding?'Binding beschikbaar':'Binding ontbreekt';$('cameraResolution').textContent='—';$('stopScan').disabled=false;$('end').disabled=false;$('toggle').disabled=true;$('clear').disabled=true;cameraVisible=true;overlayVisible=true;$('cameraView').textContent='Camera aan';$('cameraView').classList.add('active');$('meshView').textContent='3D-model aan';$('meshView').classList.add('active');$('arControls').hidden=!session.enabledFeatures?.includes('dom-overlay');const granted=Array.from(session.enabledFeatures||[]);status('AR gestart. Toegekende functies: '+(granted.join(', ')||'niet gerapporteerd')+'. '+(session.enabledFeatures?.includes('dom-overlay')?'Bedieningsknoppen staan onderin beeld.':'Deze browser ondersteunt geen AR-overlayknoppen.')+' Scan loopt.');session.addEventListener('end',()=>{refreshBuffer();session=null;scanActive=false;depthAvailableNow=false;$('arControls').hidden=true;$('start').disabled=false;$('stopScan').disabled=true;$('end').disabled=true;refreshBuffer();status('AR-sessie beëindigd. '+meshCount.toLocaleString('nl-NL')+' driehoeken opgebouwd.');});session.requestAnimationFrame(onFrame);}catch(e){if(session){try{await session.end();}catch(_){}}session=null;$('arControls').hidden=true;$('start').disabled=false;status('AR-start mislukt: '+(e.message||e),'error');}}
