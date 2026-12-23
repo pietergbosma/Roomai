@@ -16,13 +16,13 @@
 <div class="metric"><small>Breedte X</small><strong id="extentX">—</strong></div><div class="metric"><small>Diepte Z</small><strong id="extentZ">—</strong></div><div class="metric"><small>Fijn · 5 mm / 1 cm</small><strong id="vox1">0</strong></div><div class="metric"><small>Middel · 2 cm</small><strong id="vox2">0</strong></div><div class="metric"><small>Grof · 4 cm</small><strong id="vox4">0</strong></div><div class="metric"><small>Rust TSDF</small><strong id="tsdfStatus">Nog niet geladen</strong></div><div class="metric"><small>Occupancy-map</small><strong id="occupancyStatus">Nog niet geladen</strong></div><div class="metric"><small>Mediaan buurafstand</small><strong id="spacingMedian">—</strong></div><div class="metric"><small>Buurafstand P10–P90</small><strong id="spacingRange">—</strong></div></div>
 <button id="download" disabled>Download TSDF-puntenwolk (PLY)</button><div class="status" id="quality">Fusion 46 · native depth + Rust TSDF-fusie wacht op scan.</div><button id="bundleDownload" disabled>Download RoomAI RGB-D dataset (.zip)</button><button id="poseDownload" disabled>Download trackingdiagnose (.csv)</button><p class="muted">Het pakket bevat afzonderlijke RGB-PNGs, metrische WebXR-dieptekaarten op de native dieptekaartresolutie, camerakalibratie en poses. Dit is een experimenteel RoomAI-datasetformaat, nog geen gevalideerde native AHA-3D-input.</p></section>
 </main><canvas id="gl" style="position:fixed;inset:0;width:100vw;height:100dvh;pointer-events:none;z-index:-1"></canvas>
-<div id="arOverlayRoot" style="position:fixed;inset:0;pointer-events:none;z-index:1000"><nav id="arControls" hidden><div id="meshCounter" aria-live="polite">Mesh-cache: 0 / 720.000</div><div id="meshStatus" aria-live="polite" style="font-size:11px;text-align:center;color:#c4cce0;padding:0 2px">Worker: nog niet gestart · diepte: —</div><button id="cameraView" class="active">Camera aan</button><button id="meshView" class="active">3D-model aan</button><button id="arClear">Wis model</button></nav></div>
+<div id="arOverlayRoot" style="position:fixed;inset:0;pointer-events:none;z-index:1000"><nav id="arControls" hidden><div id="meshCounter" aria-live="polite">Mesh-cache: 0 / 720.000</div><button id="cameraView" class="active">Camera aan</button><button id="meshView" class="active">3D-model aan</button><button id="arClear">Wis model</button></nav></div>
 <script>
 const $=id=>document.getElementById(id);
 window.addEventListener('error',e=>{const el=$('status');if(el){el.textContent='JavaScript-fout: '+(e.message||'onbekend');el.className='status error';}});
 window.addEventListener('unhandledrejection',e=>{const el=$('status');if(el){el.textContent='Onverwachte fout: '+(e.reason?.message||String(e.reason));el.className='status error';}});
 let session=null,space=null,gl=null,layer=null,program=null,buffer=null,bgProgram=null,bgBuffer=null,posLoc=null,colorLoc=null,sizeLoc=null,viewLoc=null,projectionLoc=null,viewportHeightLoc=null,worldPointSizeLoc=null,alphaLoc=null;
-let tsdfWorker=null,tsdfWorkerReady=false,tsdfWorkerBusy=false,tsdfPendingFrame=null,tsdfQueuedFrames=0,tsdfDroppedInvalid=0,tsdfSurfaceBuffer=null,tsdfSurfaceCount=0,meshColorCache=new Map();let fusionWorker=null,fusionWorkerBusy=false,fusionWorkerReady=false,meshBuffer=null,meshCount=0,meshProgram=null,meshPosLoc=null,meshColorLoc=null,meshAlphaLoc=null;
+let tsdfWorker=null,tsdfWorkerReady=false,tsdfWorkerBusy=false,tsdfSurfaceBuffer=null,tsdfSurfaceCount=0,meshColorCache=new Map();let fusionWorker=null,fusionWorkerBusy=false,fusionWorkerReady=false,meshBuffer=null,meshCount=0,meshProgram=null,meshPosLoc=null,meshColorLoc=null,meshAlphaLoc=null;
 let xrBinding=null,copyProgram=null,copyBuffer=null,copyPosLoc=null,copyUvLoc=null,copySamplerLoc=null,copyTexture=null,copyFbo=null;
 let frameRecords=[],poseDiagnostics=[],bundleCaptureBusy=false,frameCount=0,captures=0,points=[],voxelIndex=new Map(),voxelCounts=[],freeEvidence=new Map(),lastCleanupPose=null,removedPoints=0,lastCapture=0,scanActive=false,overlayVisible=true,cameraVisible=true,opacity=1,worldPointSize=.028,cameraSeen=false,depthSeen=false,depthAvailableNow=false,tsdfVolume=null,tsdfReady=null,tsdfError=null,tsdfIntegratedFrames=0;
 const VOXEL_LEVELS=[.005,.01,.02,.04],MAX_POINTS=100000;let resolutionCounts={'.01':0,'.02':0,'.04':0};
@@ -56,62 +56,32 @@ function ensureTsdfWorker(){
  tsdfWorker=new Worker('./tsdf-worker.js',{type:'module'});
  tsdfWorker.onmessage=e=>{
   const m=e.data||{};
-  if(m.type==='ready'){
-   tsdfWorkerReady=true;$('tsdfStatus').textContent='Engine geladen in worker';
-   $('meshStatus').textContent='Worker: gereed · wacht op diepte';
-   dispatchPendingTsdfFrame();
-  }
+  if(m.type==='ready'){tsdfWorkerReady=true;$('tsdfStatus').textContent='Engine geladen in worker';}
   else if(m.type==='integrated'){
    tsdfWorkerBusy=false;tsdfIntegratedFrames=m.frames;
-   meshCount=m.triangles||0;$('points').textContent=meshCount.toLocaleString('nl-NL');
-   $('meshCounter').textContent='Mesh-cache: '+meshCount.toLocaleString('nl-NL')+' / 720.000';
-   if(m.mesh&&gl&&meshBuffer){
-    const xyz=new Float32Array(m.mesh);
-    const vertices=colorizeTsdfMesh(xyz,m.rgb?new Uint8Array(m.rgb):null,m.rgbWidth||0,m.rgbHeight||0,m.rgbK,m.rgbC2w,m.depth?new Float32Array(m.depth):null,m.depthWidth||0,m.depthHeight||0);
-    gl.bindBuffer(gl.ARRAY_BUFFER,meshBuffer);gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.DYNAMIC_DRAW);
-   }
+   meshCount=m.triangles||0;$('points').textContent=meshCount.toLocaleString('nl-NL');$('meshCounter').textContent='Mesh-cache: '+meshCount.toLocaleString('nl-NL')+' / 720.000';
+   if(m.mesh&&gl&&meshBuffer){const xyz=new Float32Array(m.mesh);const vertices=colorizeTsdfMesh(xyz,m.rgb?new Uint8Array(m.rgb):null,m.rgbWidth||0,m.rgbHeight||0,m.rgbK,m.rgbC2w,m.depth?new Float32Array(m.depth):null,m.depthWidth||0,m.depthHeight||0);gl.bindBuffer(gl.ARRAY_BUFFER,meshBuffer);gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.DYNAMIC_DRAW);}
    $('tsdfStatus').textContent=m.voxels.toLocaleString('nl-NL')+' voxels · '+m.frames+' frames · '+meshCount.toLocaleString('nl-NL')+' bewaard · '+(m.added||0).toLocaleString('nl-NL')+' nieuw · '+(m.updated||0).toLocaleString('nl-NL')+' bijgewerkt · '+(m.blocks||0)+' blokken · '+(m.fullBlocks||0)+' volle blokken · '+(m.skippedBlockFull||0)+' lokaal geweigerd'+(m.cacheFull?' · totaalbudget bereikt':'');
-   $('meshStatus').textContent='Worker: '+m.frames+' frames verwerkt · '+(m.updates||0).toLocaleString('nl-NL')+' voxelupdates · '+(m.extractedTriangles||0).toLocaleString('nl-NL')+' driehoeken uit TSDF · '+(m.added||0).toLocaleString('nl-NL')+' nieuw in cache';
    $('toggle').disabled=meshCount===0;$('clear').disabled=meshCount===0;
    if(m.frames===1||m.frames%5===0)$('quality').textContent='Rust TSDF · '+m.updates+' voxelupdates · '+meshCount.toLocaleString('nl-NL')+' blijvend · '+(m.extractedTriangles||0).toLocaleString('nl-NL')+' actueel · '+(m.availableTriangles||0).toLocaleString('nl-NL')+' beschikbaar in TSDF · '+(m.blocks||0)+' blokken';
-   dispatchPendingTsdfFrame();
   }
-  else if(m.type==='cleared'){
-   tsdfIntegratedFrames=0;tsdfWorkerBusy=false;tsdfPendingFrame=null;tsdfQueuedFrames=0;meshCount=0;meshColorCache.clear();
-   $('points').textContent='0';$('meshCounter').textContent='Mesh-cache: 0 / 720.000';$('meshStatus').textContent='Worker: gewist · wacht op diepte';
-   $('toggle').disabled=true;$('clear').disabled=true;$('tsdfStatus').textContent='Engine gereed · 0 frames';
-  }
-  else if(m.type==='error'){
-   tsdfWorkerBusy=false;$('tsdfStatus').textContent='TSDF-fout: '+m.message;
-   $('meshStatus').textContent='Workerfout: '+m.message;
-   dispatchPendingTsdfFrame();
-  }
+  else if(m.type==='cleared'){tsdfIntegratedFrames=0;tsdfWorkerBusy=false;meshCount=0;meshColorCache.clear();$('points').textContent='0';$('meshCounter').textContent='Mesh-cache: 0 / 720.000';$('toggle').disabled=true;$('clear').disabled=true;$('tsdfStatus').textContent='Engine gereed · 0 frames';}
+  else if(m.type==='error'){tsdfWorkerBusy=false;$('tsdfStatus').textContent='TSDF-fout: '+m.message;}
  };
- tsdfWorker.onerror=e=>{
-  tsdfWorkerBusy=false;$('tsdfStatus').textContent='Workerfout: '+(e.message||'onbekend');
-  $('meshStatus').textContent='Workerfout: '+(e.message||'onbekend');
- };
- tsdfWorker.onmessageerror=e=>{
-  tsdfWorkerBusy=false;$('meshStatus').textContent='Workerbericht kon niet worden gelezen';
- };
+ tsdfWorker.onerror=e=>{$('tsdfStatus').textContent='Workerfout: '+(e.message||'onbekend');tsdfWorkerBusy=false;};
  tsdfWorker.postMessage({type:'init'});
  return tsdfWorker;
 }
-function dispatchPendingTsdfFrame(){
- if(!tsdfPendingFrame||!tsdfWorkerReady||tsdfWorkerBusy||!tsdfWorker)return false;
- const frame=tsdfPendingFrame;tsdfPendingFrame=null;tsdfWorkerBusy=true;
- const msg={type:'integrate',depth:frame.depth.buffer,width:frame.width,height:frame.height,fx:frame.Kd[0],fy:frame.Kd[4],cx:frame.Kd[2],cy:frame.Kd[5],c2w:frame.c2w,stride:1};
- const transfers=[frame.depth.buffer];
- if(frame.rgb){msg.rgb=frame.rgb.buffer;msg.rgbWidth=frame.rgbWidth;msg.rgbHeight=frame.rgbHeight;msg.rgbK=frame.rgbK;msg.rgbC2w=frame.c2w;transfers.push(frame.rgb.buffer);}
- tsdfWorker.postMessage(msg,transfers);return true;
-}
 function queueTsdfFrame(depth,width,height,Kd,c2w,pixels,rgbWidth,rgbHeight,rgbK){
+ if(tsdfWorkerBusy)return;
  const worker=ensureTsdfWorker();
+ if(!tsdfWorkerReady)return;
+ tsdfWorkerBusy=true;
  const copy=depth.slice(),rgb=pixels?new Uint8Array(pixels):null;
- tsdfPendingFrame={depth:copy,width,height,Kd:Array.from(Kd),c2w:Array.from(c2w),rgb,rgbWidth,rgbHeight,rgbK:Array.from(rgbK||[])};
- tsdfQueuedFrames++;
- $('meshStatus').textContent='Worker: '+(tsdfWorkerReady?(tsdfWorkerBusy?'verwerkt · 1 frame wacht':'gereed · frame klaarzetten'):'opstarten · 1 frame wacht')+' · geldig diepteframe '+tsdfQueuedFrames;
- return dispatchPendingTsdfFrame()||true;
+ const msg={type:'integrate',depth:copy.buffer,width,height,fx:Kd[0],fy:Kd[4],cx:Kd[2],cy:Kd[5],c2w:Array.from(c2w),stride:1};
+ const transfers=[copy.buffer];
+ if(rgb){msg.rgb=rgb.buffer;msg.rgbWidth=rgbWidth;msg.rgbHeight=rgbHeight;msg.rgbK=rgbK;msg.rgbC2w=Array.from(c2w);transfers.push(rgb.buffer);}
+ worker.postMessage(msg,transfers);
 }
 function colorizeTsdfMesh(xyz,rgb,width,height,K,c2w,depth,depthWidth,depthHeight){
  const out=new Float32Array(xyz.length/3*6);
@@ -150,18 +120,12 @@ function colorizeTsdfMesh(xyz,rgb,width,height,K,c2w,depth,depthWidth,depthHeigh
 function integrateLiveDepth(view,depth,pixels){
  const dw=depth.width,dh=depth.height,z=new Float32Array(dw*dh);let valid=0;
  for(let y=0;y<dh;y++)for(let x=0;x<dw;x++){let d=NaN;try{d=depth.getDepthInMeters((x+.5)/dw,(y+.5)/dh);}catch(e){}if(Number.isFinite(d)&&d>=.2&&d<=8){z[y*dw+x]=d;valid++;}else z[y*dw+x]=NaN;}
- const fraction=valid/(dw*dh);
- if(valid<Math.ceil(dw*dh*.15)){
-  tsdfDroppedInvalid++;
-  $('meshStatus').textContent='Diepte ontvangen, maar onvoldoende geldig: '+(fraction*100).toFixed(1)+'% ('+valid+'/'+(dw*dh)+')';
-  return {valid,total:dw*dh,queued:false};
- }
+ if(valid<Math.ceil(dw*dh*.15))return {valid,total:dw*dh};
  const p=view.projectionMatrix,Kd=[p[0]*dw/2,0,(1-p[8])*dw/2,0,p[5]*dh/2,(1+p[9])*dh/2,0,0,1];
  const xr=Array.from(view.transform.matrix),c2w=new Array(16);
  for(let row=0;row<4;row++){c2w[row*4]=xr[row];c2w[row*4+1]=-xr[4+row];c2w[row*4+2]=-xr[8+row];c2w[row*4+3]=xr[12+row];}
  const Krgb=[p[0]*SAMPLE_W/2,0,(1-p[8])*SAMPLE_W/2,0,p[5]*SAMPLE_H/2,(1+p[9])*SAMPLE_H/2,0,0,1];
- const queued=queueTsdfFrame(z,dw,dh,Kd,c2w,pixels,SAMPLE_W,SAMPLE_H,Krgb);
- return {valid,total:dw*dh,queued};
+ queueTsdfFrame(z,dw,dh,Kd,c2w,pixels,SAMPLE_W,SAMPLE_H,Krgb);return {valid,total:dw*dh};
 }
 function invert4(m){const a=Array.from({length:4},(_,r)=>[m[r],m[4+r],m[8+r],m[12+r],r===0?1:0,r===1?1:0,r===2?1:0,r===3?1:0]);for(let c=0;c<4;c++){let p=c;for(let r=c+1;r<4;r++)if(Math.abs(a[r][c])>Math.abs(a[p][c]))p=r;if(Math.abs(a[p][c])<1e-12)return null;[a[c],a[p]]=[a[p],a[c]];let d=a[c][c];for(let j=0;j<8;j++)a[c][j]/=d;for(let r=0;r<4;r++)if(r!==c){let f=a[r][c];for(let j=0;j<8;j++)a[r][j]-=f*a[c][j];}}const out=new Float32Array(16);for(let r=0;r<4;r++)for(let c=0;c<4;c++)out[c*4+r]=a[r][4+c];return out;}
 function mul4(m,v){return [m[0]*v[0]+m[4]*v[1]+m[8]*v[2]+m[12]*v[3],m[1]*v[0]+m[5]*v[1]+m[9]*v[2]+m[13]*v[3],m[2]*v[0]+m[6]*v[1]+m[10]*v[2]+m[14]*v[3],m[3]*v[0]+m[7]*v[1]+m[11]*v[2]+m[15]*v[3]];}
@@ -327,13 +291,13 @@ async function downloadBundle(){
 function onFrame(t,frame){if(!session)return;session.requestAnimationFrame(onFrame);const pose=frame.getViewerPose(space);if(!pose)return;frameCount++;$('frames').textContent=frameCount;
 const view=pose.views[0];let liveDepth=null;try{liveDepth=frame.getDepthInformation(view);}catch(e){}depthAvailableNow=!!(scanActive&&liveDepth);if(scanActive&&t-lastCapture>900){configureSampling(view);const depth=liveDepth;
 if(depth){depthSeen=true;let tsdfInfo={valid:0,total:depth.width*depth.height};try{$('tsdfStatus').textContent='Rust TSDF-fusie actief';}catch(e){}let pixels=null;try{pixels=copyCameraPixels(view);}catch(e){$('cameraStatus').textContent='Niet beschikbaar';}
-const tsdfInfo=integrateLiveDepth(view,depth,pixels);const queued=tsdfInfo.queued;captures++;lastCapture=t;$('captures').textContent=captures;$('resolution').textContent=depth.width+' × '+depth.height;
+const before=tsdfIntegratedFrames;integrateLiveDepth(view,depth,pixels);const queued=tsdfWorkerReady&&!tsdfWorkerBusy;captures++;lastCapture=t;$('captures').textContent=captures;$('resolution').textContent=depth.width+' × '+depth.height;
 if(pixels){cameraSeen=true;$('cameraStatus').textContent='Actief';$('cameraResolution').textContent=(view.camera?.width||'?')+' × '+(view.camera?.height||'?');if(!bundleCaptureBusy){bundleCaptureBusy=true;captureBundleFrame(view,depth,pixels,t).catch(e=>{$('quality').textContent='Bundle-opnamefout: '+e.message;}).finally(()=>{bundleCaptureBusy=false;});}}
 else{$('cameraStatus').textContent='Niet beschikbaar · diepte-only';$('quality').textContent='Diepte-only frame '+captures+' · RGB-camera niet toegankelijk; neutrale punten worden getoond.';}
-if(!queued)$('quality').textContent='Geen geldig diepteframe naar de TSDF-worker: '+tsdfInfo.valid+'/'+tsdfInfo.total+' geldige metingen.';
+if(!queued)$('quality').textContent='Rust TSDF-worker wordt gestart of verwerkt nog een frame; dit frame wordt overgeslagen.';
 }else{$('cameraStatus').textContent='Wachten op diepte';$('quality').textContent='Geen WebXR-diepte beschikbaar in dit frame. Er wordt bewust geen 3D-geometrie verzonnen. Controleer of depth-sensing door Chrome/ARCore wordt aangeboden.';lastCapture=t;}}
 gl.bindFramebuffer(gl.FRAMEBUFFER,layer.framebuffer);gl.clearColor(0,0,0,0);gl.clearDepth(1);gl.clear(gl.DEPTH_BUFFER_BIT|gl.COLOR_BUFFER_BIT);drawOverlay(pose);}
-async function start(){if(!navigator.xr){status('WebXR ontbreekt. Open deze pagina in Chrome op Android.','error');return;}$('start').disabled=true;status('WebXR-AR en RGB-cameratoegang aanvragen…');try{const init={requiredFeatures:['local'],optionalFeatures:['depth-sensing','camera-access','dom-overlay'],domOverlay:{root:$('arOverlayRoot')},depthSensing:{usagePreference:['cpu-optimized'],dataFormatPreference:['luminance-alpha','float32']}};const sessionRequest=navigator.xr.requestSession('immersive-ar',init);await initGL();session=await sessionRequest;layer=new XRWebGLLayer(session,gl,{alpha:true,depth:true,stencil:false,antialias:false});session.updateRenderState({baseLayer:layer});space=await session.requestReferenceSpace('local');if(typeof XRWebGLBinding!=='undefined'){try{xrBinding=new XRWebGLBinding(session,gl);}catch(e){xrBinding=null;}}else xrBinding=null;points=[];voxelIndex.clear();voxelCounts=[];freeEvidence.clear();lastCleanupPose=null;removedPoints=0;fusionWorkerBusy=false;if(fusionWorker)fusionWorker.postMessage({type:'clear'});frameRecords=[];poseDiagnostics=[];if(tsdfWorker)tsdfWorker.postMessage({type:'clear'});meshColorCache.clear();tsdfSurfaceCount=0;meshCount=0;$('meshCounter').textContent='Mesh-cache: 0 / 720.000';tsdfIntegratedFrames=0;$('tsdfStatus').textContent=tsdfWorker?'Engine resetten…':'Worker start bij eerste diepteframe';$('bundleDownload').disabled=true;$('poseDownload').disabled=true;frameCount=0;captures=0;lastCapture=0;ensureTsdfWorker();scanActive=true;overlayVisible=true;cameraSeen=false;depthSeen=false;refreshBuffer();$('frames').textContent='0';$('captures').textContent='0';$('resolution').textContent='—';$('cameraStatus').textContent=xrBinding?'Binding beschikbaar':'Binding ontbreekt';$('cameraResolution').textContent='—';$('stopScan').disabled=false;$('end').disabled=false;$('toggle').disabled=true;$('clear').disabled=true;cameraVisible=true;overlayVisible=true;$('cameraView').textContent='Camera aan';$('cameraView').classList.add('active');$('meshView').textContent='3D-model aan';$('meshView').classList.add('active');$('arControls').hidden=!session.enabledFeatures?.includes('dom-overlay');const granted=Array.from(session.enabledFeatures||[]);status('AR gestart. Toegekende functies: '+(granted.join(', ')||'niet gerapporteerd')+'. '+(session.enabledFeatures?.includes('dom-overlay')?'Bedieningsknoppen staan onderin beeld.':'Deze browser ondersteunt geen AR-overlayknoppen.')+' Scan loopt.');session.addEventListener('end',()=>{refreshBuffer();session=null;scanActive=false;depthAvailableNow=false;$('arControls').hidden=true;$('start').disabled=false;$('stopScan').disabled=true;$('end').disabled=true;refreshBuffer();status('AR-sessie beëindigd. '+meshCount.toLocaleString('nl-NL')+' driehoeken opgebouwd.');});session.requestAnimationFrame(onFrame);}catch(e){if(session){try{await session.end();}catch(_){}}session=null;$('arControls').hidden=true;$('start').disabled=false;status('AR-start mislukt: '+(e.message||e),'error');}}
+async function start(){if(!navigator.xr){status('WebXR ontbreekt. Open deze pagina in Chrome op Android.','error');return;}$('start').disabled=true;status('WebXR-AR en RGB-cameratoegang aanvragen…');try{const init={requiredFeatures:['local'],optionalFeatures:['depth-sensing','camera-access','dom-overlay'],domOverlay:{root:$('arOverlayRoot')},depthSensing:{usagePreference:['cpu-optimized'],dataFormatPreference:['luminance-alpha','float32']}};const sessionRequest=navigator.xr.requestSession('immersive-ar',init);await initGL();session=await sessionRequest;layer=new XRWebGLLayer(session,gl,{alpha:true,depth:true,stencil:false,antialias:false});session.updateRenderState({baseLayer:layer});space=await session.requestReferenceSpace('local');if(typeof XRWebGLBinding!=='undefined'){try{xrBinding=new XRWebGLBinding(session,gl);}catch(e){xrBinding=null;}}else xrBinding=null;points=[];voxelIndex.clear();voxelCounts=[];freeEvidence.clear();lastCleanupPose=null;removedPoints=0;fusionWorkerBusy=false;if(fusionWorker)fusionWorker.postMessage({type:'clear'});frameRecords=[];poseDiagnostics=[];if(tsdfWorker)tsdfWorker.postMessage({type:'clear'});meshColorCache.clear();tsdfSurfaceCount=0;meshCount=0;$('meshCounter').textContent='Mesh-cache: 0 / 720.000';tsdfIntegratedFrames=0;$('tsdfStatus').textContent=tsdfWorker?'Engine resetten…':'Nog niet geladen';$('bundleDownload').disabled=true;$('poseDownload').disabled=true;frameCount=0;captures=0;lastCapture=0;scanActive=true;overlayVisible=true;cameraSeen=false;depthSeen=false;refreshBuffer();$('frames').textContent='0';$('captures').textContent='0';$('resolution').textContent='—';$('cameraStatus').textContent=xrBinding?'Binding beschikbaar':'Binding ontbreekt';$('cameraResolution').textContent='—';$('stopScan').disabled=false;$('end').disabled=false;$('toggle').disabled=true;$('clear').disabled=true;cameraVisible=true;overlayVisible=true;$('cameraView').textContent='Camera aan';$('cameraView').classList.add('active');$('meshView').textContent='3D-model aan';$('meshView').classList.add('active');$('arControls').hidden=!session.enabledFeatures?.includes('dom-overlay');const granted=Array.from(session.enabledFeatures||[]);status('AR gestart. Toegekende functies: '+(granted.join(', ')||'niet gerapporteerd')+'. '+(session.enabledFeatures?.includes('dom-overlay')?'Bedieningsknoppen staan onderin beeld.':'Deze browser ondersteunt geen AR-overlayknoppen.')+' Scan loopt.');session.addEventListener('end',()=>{refreshBuffer();session=null;scanActive=false;depthAvailableNow=false;$('arControls').hidden=true;$('start').disabled=false;$('stopScan').disabled=true;$('end').disabled=true;refreshBuffer();status('AR-sessie beëindigd. '+meshCount.toLocaleString('nl-NL')+' driehoeken opgebouwd.');});session.requestAnimationFrame(onFrame);}catch(e){if(session){try{await session.end();}catch(_){}}session=null;$('arControls').hidden=true;$('start').disabled=false;status('AR-start mislukt: '+(e.message||e),'error');}}
 $('start').addEventListener('click',start);
 $('bundleDownload').addEventListener('click',downloadBundle);
 $('poseDownload').addEventListener('click',()=>{const rows=['from,to,translation_m,rotation_deg,valid_depth_fraction',...poseDiagnostics.map(p=>[p.from??'',p.to,p.translation_m.toFixed(5),p.rotation_deg.toFixed(3),p.valid_depth_fraction.toFixed(4)].join(','))];const blob=new Blob([rows.join('\n')+'\n'],{type:'text/csv'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='roomai-tracking-diagnostics.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);});
