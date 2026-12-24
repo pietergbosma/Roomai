@@ -16,13 +16,16 @@
 <div class="metric"><small>Breedte X</small><strong id="extentX">—</strong></div><div class="metric"><small>Diepte Z</small><strong id="extentZ">—</strong></div><div class="metric"><small>Fijn · 5 mm / 1 cm</small><strong id="vox1">0</strong></div><div class="metric"><small>Middel · 2 cm</small><strong id="vox2">0</strong></div><div class="metric"><small>Grof · 4 cm</small><strong id="vox4">0</strong></div><div class="metric"><small>Rust TSDF</small><strong id="tsdfStatus">Nog niet geladen</strong></div><div class="metric"><small>Occupancy-map</small><strong id="occupancyStatus">Nog niet geladen</strong></div><div class="metric"><small>Mediaan buurafstand</small><strong id="spacingMedian">—</strong></div><div class="metric"><small>Buurafstand P10–P90</small><strong id="spacingRange">—</strong></div></div>
 <button id="download" disabled>Download TSDF-puntenwolk (PLY)</button><div class="status" id="quality">Fusion 48 · alleen RGB-diepte-uitlijning wordt gemeten; reconstructie-algoritme ongewijzigd.</div><button id="bundleDownload" disabled>Download RoomAI RGB-D dataset (.zip)</button><button id="poseDownload" disabled>Download trackingdiagnose (.csv)</button><p class="muted">Het pakket bevat afzonderlijke RGB-PNGs, metrische WebXR-dieptekaarten op de native dieptekaartresolutie, camerakalibratie en poses. Dit is een experimenteel RoomAI-datasetformaat, nog geen gevalideerde native AHA-3D-input.</p></section>
 </main><canvas id="gl" style="position:fixed;inset:0;width:100vw;height:100dvh;pointer-events:none;z-index:-1"></canvas>
-<div id="arOverlayRoot" style="position:fixed;inset:0;pointer-events:none;z-index:1000"><nav id="arControls" hidden><div id="meshCounter" aria-live="polite">Mesh-cache: 0 / 720.000</div><div id="meshStatus" aria-live="polite" style="font-size:11px;text-align:center;color:#c4cce0;padding:0 2px">Worker: nog niet gestart · diepte: —</div><div id="colorOverlayStatus" aria-live="polite" style="font-size:11px;text-align:center;color:#c4cce0;padding:0 2px">RGB-uitlijning: wacht op mesh</div><button id="cameraView" class="active">Camera aan</button><button id="meshView" class="active">3D-model aan</button><button id="arClear">Wis model</button></nav></div>
+<div id="arOverlayRoot" style="position:fixed;inset:0;pointer-events:none;z-index:1000"><nav id="arControls" hidden><div id="meshCounter" aria-live="polite">Mesh-cache: 0 / 720.000</div><div id="meshStatus" aria-live="polite" style="font-size:11px;text-align:center;color:#c4cce0;padding:0 2px">Worker: nog niet gestart · diepte: —</div><div id="colorOverlayStatus" aria-live="polite" style="font-size:11px;text-align:center;color:#c4cce0;padding:0 2px">RGB-uitlijning: wacht op mesh</div><div id="perfOverlayStatus" aria-live="off" style="font-size:10px;text-align:center;color:#aab8d2;padding:0 2px">Hoofdthread · meten…</div><button id="cameraView" class="active">Camera aan</button><button id="meshView" class="active">3D-model aan</button><button id="arClear">Wis model</button></nav></div>
 <script>
 const $=id=>document.getElementById(id);
 window.addEventListener('error',e=>{const el=$('status');if(el){el.textContent='JavaScript-fout: '+(e.message||'onbekend');el.className='status error';}});
 window.addEventListener('unhandledrejection',e=>{const el=$('status');if(el){el.textContent='Onverwachte fout: '+(e.reason?.message||String(e.reason));el.className='status error';}});
 let session=null,space=null,gl=null,layer=null,program=null,buffer=null,bgProgram=null,bgBuffer=null,posLoc=null,colorLoc=null,sizeLoc=null,viewLoc=null,projectionLoc=null,viewportHeightLoc=null,worldPointSizeLoc=null,alphaLoc=null;
-let tsdfWorker=null,tsdfWorkerReady=false,tsdfWorkerBusy=false,tsdfPendingFrames=[],tsdfQueuedFrames=0,tsdfDroppedInvalid=0,tsdfDroppedQueue=0,tsdfSurfaceBuffer=null,tsdfSurfaceCount=0,meshColorCache=new Map();let lastColorDiagnostics=null;let fusionWorker=null,fusionWorkerBusy=false,fusionWorkerReady=false,meshBuffer=null,meshCount=0,meshProgram=null,meshPosLoc=null,meshColorLoc=null,meshAlphaLoc=null;
+let tsdfWorker=null,tsdfWorkerReady=false,tsdfWorkerBusy=false,tsdfPendingFrames=[],tsdfQueuedFrames=0,tsdfDroppedInvalid=0,tsdfDroppedQueue=0,tsdfSurfaceBuffer=null,tsdfSurfaceCount=0,meshColorCache=new Map();let lastColorDiagnostics=null;
+const mainPerf={readback:0,depthCopy:0,colorize:0,upload:0,capturePrep:0,frame:0};let perfFrameCounter=0;
+function recordPerf(key,ms){mainPerf[key]=mainPerf[key]===0?ms:mainPerf[key]*.8+ms*.2;}
+function updatePerfOverlay(){const el=$('perfOverlayStatus');if(!el)return;el.textContent='Hoofdthread · camera '+mainPerf.readback.toFixed(1)+' ms · diepte '+mainPerf.depthCopy.toFixed(1)+' ms · kleur '+mainPerf.colorize.toFixed(1)+' ms · upload '+mainPerf.upload.toFixed(1)+' ms · opname '+mainPerf.capturePrep.toFixed(1)+' ms · frame '+mainPerf.frame.toFixed(1)+' ms';}let fusionWorker=null,fusionWorkerBusy=false,fusionWorkerReady=false,meshBuffer=null,meshCount=0,meshProgram=null,meshPosLoc=null,meshColorLoc=null,meshAlphaLoc=null;
 let xrBinding=null,copyProgram=null,copyBuffer=null,copyPosLoc=null,copyUvLoc=null,copySamplerLoc=null,copyTexture=null,copyFbo=null;
 let frameRecords=[],poseDiagnostics=[],bundleCaptureBusy=false,frameCount=0,captures=0,points=[],voxelIndex=new Map(),voxelCounts=[],freeEvidence=new Map(),lastCleanupPose=null,removedPoints=0,lastCapture=0,scanActive=false,overlayVisible=true,cameraVisible=true,opacity=1,worldPointSize=.028,cameraSeen=false,depthSeen=false,depthAvailableNow=false,tsdfVolume=null,tsdfReady=null,tsdfError=null,tsdfIntegratedFrames=0;
 const VOXEL_LEVELS=[.005,.01,.02,.04],MAX_POINTS=100000;let resolutionCounts={'.01':0,'.02':0,'.04':0};
@@ -68,7 +71,7 @@ function ensureTsdfWorker(){
    if(m.mesh&&gl&&meshBuffer){
     const xyz=new Float32Array(m.mesh);
     const vertices=colorizeTsdfMesh(xyz,m.rgb?new Uint8Array(m.rgb):null,m.rgbWidth||0,m.rgbHeight||0,m.rgbK,m.rgbC2w,m.depth?new Float32Array(m.depth):null,m.depthWidth||0,m.depthHeight||0);
-    gl.bindBuffer(gl.ARRAY_BUFFER,meshBuffer);gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.DYNAMIC_DRAW);
+    const uploadStarted=performance.now();gl.bindBuffer(gl.ARRAY_BUFFER,meshBuffer);gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.DYNAMIC_DRAW);recordPerf('upload',performance.now()-uploadStarted);updatePerfOverlay();
    }
    $('tsdfStatus').textContent=m.voxels.toLocaleString('nl-NL')+' voxels · '+m.frames+' frames · '+meshCount.toLocaleString('nl-NL')+' bewaard · '+(m.added||0).toLocaleString('nl-NL')+' nieuw · '+(m.updated||0).toLocaleString('nl-NL')+' bijgewerkt · '+(m.blocks||0)+' blokken · '+(m.skippedCapacity||0).toLocaleString('nl-NL')+' geweigerd door totaalbudget'+(m.cacheFull?' · totaalbudget bereikt':'');
    if(m.occupancyStats){const o=m.occupancyStats;$('occupancyStatus').textContent=o[0].toLocaleString('nl-NL')+' cellen · '+o[2].toLocaleString('nl-NL')+' bezet · '+o[1].toLocaleString('nl-NL')+' vrij · '+o[3].toLocaleString('nl-NL')+' onzeker · '+o[4]+' frames';}
@@ -121,7 +124,7 @@ function queueTsdfFrame(depth,width,height,Kd,c2w,pixels,rgbWidth,rgbHeight,rgbK
  return true;
 }
 function colorizeTsdfMesh(xyz,rgb,width,height,K,c2w,depth,depthWidth,depthHeight){
- const out=new Float32Array(xyz.length/3*6);
+ const started=performance.now();const out=new Float32Array(xyz.length/3*6);
  const total=xyz.length/3,canSample=!!(rgb&&width>0&&height>0&&K&&c2w&&depth&&depthWidth>0&&depthHeight>0);
  const r00=c2w?.[0]??1,r01=c2w?.[1]??0,r02=c2w?.[2]??0;
  const r10=c2w?.[4]??0,r11=c2w?.[5]??1,r12=c2w?.[6]??0;
@@ -183,10 +186,11 @@ function colorizeTsdfMesh(xyz,rgb,width,height,K,c2w,depth,depthWidth,depthHeigh
  $('colorDiagnostics').textContent=canSample?(pct(depthMatched)+' match · '+grayFallback.toLocaleString('nl-NL')+' grijs'):'Geen RGB-frame';
  $('colorOverlayStatus').textContent=canSample?'RGB: '+pct(projected)+' geprojecteerd · '+pct(depthMatched)+' diepte-match · '+grayFallback.toLocaleString('nl-NL')+' grijs':'RGB-uitlijning: geen RGB/diepte';
  $('quality').textContent='RGB-diagnose · '+summary+' · diepte zonder geldige buur '+noDepth.toLocaleString('nl-NL')+' · afwijking 4–8cm '+nearMiss.toLocaleString('nl-NL')+' · 8–15cm '+midMiss.toLocaleString('nl-NL')+' · >15cm '+farMiss.toLocaleString('nl-NL')+' · gemiddelde matchafwijking '+(lastColorDiagnostics.meanMatchedError===null?'—':(lastColorDiagnostics.meanMatchedError*100).toFixed(1)+' cm');
+ recordPerf('colorize',performance.now()-started);updatePerfOverlay();
  return out;
 }
 function integrateLiveDepth(view,depth,pixels){
- const dw=depth.width,dh=depth.height,z=new Float32Array(dw*dh);let valid=0;
+ const started=performance.now();const dw=depth.width,dh=depth.height,z=new Float32Array(dw*dh);let valid=0;
  for(let y=0;y<dh;y++)for(let x=0;x<dw;x++){let d=NaN;try{d=depth.getDepthInMeters((x+.5)/dw,(y+.5)/dh);}catch(e){}if(Number.isFinite(d)&&d>=.2&&d<=8){z[y*dw+x]=d;valid++;}else z[y*dw+x]=NaN;}
  const fraction=valid/(dw*dh);
  if(valid<Math.ceil(dw*dh*.15)){
@@ -199,6 +203,7 @@ function integrateLiveDepth(view,depth,pixels){
  for(let row=0;row<4;row++){c2w[row*4]=xr[row];c2w[row*4+1]=-xr[4+row];c2w[row*4+2]=-xr[8+row];c2w[row*4+3]=xr[12+row];}
  const Krgb=[p[0]*SAMPLE_W/2,0,(1-p[8])*SAMPLE_W/2,0,p[5]*SAMPLE_H/2,(1+p[9])*SAMPLE_H/2,0,0,1];
  const queued=queueTsdfFrame(z,dw,dh,Kd,c2w,pixels,SAMPLE_W,SAMPLE_H,Krgb);
+ recordPerf('depthCopy',performance.now()-started);
  return {valid,total:dw*dh,queued};
 }
 function invert4(m){const a=Array.from({length:4},(_,r)=>[m[r],m[4+r],m[8+r],m[12+r],r===0?1:0,r===1?1:0,r===2?1:0,r===3?1:0]);for(let c=0;c<4;c++){let p=c;for(let r=c+1;r<4;r++)if(Math.abs(a[r][c])>Math.abs(a[p][c]))p=r;if(Math.abs(a[p][c])<1e-12)return null;[a[c],a[p]]=[a[p],a[c]];let d=a[c][c];for(let j=0;j<8;j++)a[c][j]/=d;for(let r=0;r<4;r++)if(r!==c){let f=a[r][c];for(let j=0;j<8;j++)a[r][j]-=f*a[c][j];}}const out=new Float32Array(16);for(let r=0;r<4;r++)for(let c=0;c<4;c++)out[c*4+r]=a[r][4+c];return out;}
@@ -214,7 +219,7 @@ copyProgram=linkProgram('attribute vec2 aPos;attribute vec2 aUv;varying vec2 vUv
 copyPosLoc=gl.getAttribLocation(copyProgram,'aPos');copyUvLoc=gl.getAttribLocation(copyProgram,'aUv');copySamplerLoc=gl.getUniformLocation(copyProgram,'uCamera');copyBuffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,copyBuffer);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,0,0,1,-1,1,0,-1,1,0,1,1,1,1,1]),gl.STATIC_DRAW);
 copyTexture=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,copyTexture);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,SAMPLE_W,SAMPLE_H,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
 copyFbo=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,copyFbo);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,copyTexture,0);if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw new Error('RGB-kleurbuffer niet compleet');gl.bindFramebuffer(gl.FRAMEBUFFER,null);}
-function copyCameraPixels(view){if(!xrBinding||!view.camera)return null;const cameraTexture=xrBinding.getCameraImage(view.camera);if(!cameraTexture)return null;gl.bindFramebuffer(gl.FRAMEBUFFER,copyFbo);gl.viewport(0,0,SAMPLE_W,SAMPLE_H);gl.disable(gl.DEPTH_TEST);gl.disable(gl.BLEND);gl.useProgram(copyProgram);gl.bindBuffer(gl.ARRAY_BUFFER,copyBuffer);gl.enableVertexAttribArray(copyPosLoc);gl.vertexAttribPointer(copyPosLoc,2,gl.FLOAT,false,16,0);gl.enableVertexAttribArray(copyUvLoc);gl.vertexAttribPointer(copyUvLoc,2,gl.FLOAT,false,16,8);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,cameraTexture);gl.uniform1i(copySamplerLoc,0);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);const pixels=new Uint8Array(SAMPLE_W*SAMPLE_H*4);gl.readPixels(0,0,SAMPLE_W,SAMPLE_H,gl.RGBA,gl.UNSIGNED_BYTE,pixels);return pixels;}
+function copyCameraPixels(view){if(!xrBinding||!view.camera)return null;const started=performance.now();const cameraTexture=xrBinding.getCameraImage(view.camera);if(!cameraTexture)return null;gl.bindFramebuffer(gl.FRAMEBUFFER,copyFbo);gl.viewport(0,0,SAMPLE_W,SAMPLE_H);gl.disable(gl.DEPTH_TEST);gl.disable(gl.BLEND);gl.useProgram(copyProgram);gl.bindBuffer(gl.ARRAY_BUFFER,copyBuffer);gl.enableVertexAttribArray(copyPosLoc);gl.vertexAttribPointer(copyPosLoc,2,gl.FLOAT,false,16,0);gl.enableVertexAttribArray(copyUvLoc);gl.vertexAttribPointer(copyUvLoc,2,gl.FLOAT,false,16,8);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,cameraTexture);gl.uniform1i(copySamplerLoc,0);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);const pixels=new Uint8Array(SAMPLE_W*SAMPLE_H*4);gl.readPixels(0,0,SAMPLE_W,SAMPLE_H,gl.RGBA,gl.UNSIGNED_BYTE,pixels);recordPerf('readback',performance.now()-started);return pixels;}
 function configureSampling(view){
  const vp=layer.getViewport(view);if(!vp||!vp.width||!vp.height)return;
  // Keep the capture aspect ratio identical to the XR view; never stretch a portrait camera into 4:3.
@@ -296,7 +301,7 @@ function addFramePoints(view,depth,pixels){
 }
 
 async function captureBundleFrame(view,depth,pixels,t){
- if(frameRecords.length>=24)return;
+ const prepStarted=performance.now();if(frameRecords.length>=24)return;
  const w=SAMPLE_W,h=SAMPLE_H,dw=depth.width,dh=depth.height;
  // Preserve native WebXR depth dimensions; RGB is captured separately at higher resolution.
  const z=new Float32Array(dw*dh);let validDepth=0;
@@ -314,6 +319,7 @@ async function captureBundleFrame(view,depth,pixels,t){
  const rgba=new Uint8ClampedArray(w*h*4);
  for(let y=0;y<h;y++){const srcY=h-1-y;for(let x=0;x<w;x++){const si=(srcY*w+x)*4,di=(y*w+x)*4;rgba[di]=pixels[si];rgba[di+1]=pixels[si+1];rgba[di+2]=pixels[si+2];rgba[di+3]=255;}}
  const c=document.createElement('canvas');c.width=w;c.height=h;const cx=c.getContext('2d');cx.putImageData(new ImageData(rgba,w,h),0,0);
+ recordPerf('capturePrep',performance.now()-prepStarted);updatePerfOverlay();
  const png=await new Promise(resolve=>c.toBlob(resolve,'image/png'));if(!png)return;
  if(validDepth<Math.ceil(dw*dh*.15)){$('quality').textContent='Frame overgeslagen: te weinig geldige diepte ('+validDepth+'/'+(dw*dh)+').';return;}
  const index=frameRecords.length;
@@ -362,7 +368,7 @@ async function downloadBundle(){
  $('bundleDownload').disabled=false;status('Opnamepakket aangemaakt: '+frameRecords.length+' RGB-D-frames. Download de converter apart uit de RoomAI repository.','');
 }
 
-function onFrame(t,frame){if(!session)return;session.requestAnimationFrame(onFrame);const pose=frame.getViewerPose(space);if(!pose)return;frameCount++;$('frames').textContent=frameCount;
+function onFrame(t,frame){if(!session)return;const frameStarted=performance.now();session.requestAnimationFrame(onFrame);const pose=frame.getViewerPose(space);if(!pose)return;frameCount++;$('frames').textContent=frameCount;
 const view=pose.views[0];let liveDepth=null;try{liveDepth=frame.getDepthInformation(view);}catch(e){}depthAvailableNow=!!(scanActive&&liveDepth);if(scanActive&&t-lastCapture>400){configureSampling(view);const depth=liveDepth;
 if(depth){depthSeen=true;let tsdfInfo={valid:0,total:depth.width*depth.height};try{$('tsdfStatus').textContent='Rust TSDF-fusie actief';}catch(e){}let pixels=null;try{pixels=copyCameraPixels(view);}catch(e){$('cameraStatus').textContent='Niet beschikbaar';}
 tsdfInfo=integrateLiveDepth(view,depth,pixels);const queued=tsdfInfo.queued;captures++;lastCapture=t;$('captures').textContent=captures;$('resolution').textContent=depth.width+' × '+depth.height;
@@ -370,7 +376,7 @@ if(pixels){cameraSeen=true;$('cameraStatus').textContent='Actief';$('cameraResol
 else{$('cameraStatus').textContent='Niet beschikbaar · diepte-only';$('quality').textContent='Diepte-only frame '+captures+' · RGB-camera niet toegankelijk; neutrale punten worden getoond.';}
 if(!queued)$('quality').textContent='Frame niet ingepland: '+tsdfInfo.valid+'/'+tsdfInfo.total+' geldige dieptemetingen · wachtrij '+tsdfPendingFrames.length+'/8 · overgeslagen '+tsdfDroppedQueue;
 }else{$('cameraStatus').textContent='Wachten op diepte';$('quality').textContent='Geen WebXR-diepte beschikbaar in dit frame. Er wordt bewust geen 3D-geometrie verzonnen. Controleer of depth-sensing door Chrome/ARCore wordt aangeboden.';lastCapture=t;}}
-gl.bindFramebuffer(gl.FRAMEBUFFER,layer.framebuffer);gl.clearColor(0,0,0,0);gl.clearDepth(1);gl.clear(gl.DEPTH_BUFFER_BIT|gl.COLOR_BUFFER_BIT);drawOverlay(pose);}
+gl.bindFramebuffer(gl.FRAMEBUFFER,layer.framebuffer);gl.clearColor(0,0,0,0);gl.clearDepth(1);gl.clear(gl.DEPTH_BUFFER_BIT|gl.COLOR_BUFFER_BIT);drawOverlay(pose);recordPerf('frame',performance.now()-frameStarted);if(++perfFrameCounter%10===0)updatePerfOverlay();}
 async function start(){if(!navigator.xr){status('WebXR ontbreekt. Open deze pagina in Chrome op Android.','error');return;}$('start').disabled=true;status('WebXR-AR en RGB-cameratoegang aanvragen…');try{const init={requiredFeatures:['local'],optionalFeatures:['depth-sensing','camera-access','dom-overlay'],domOverlay:{root:$('arOverlayRoot')},depthSensing:{usagePreference:['cpu-optimized'],dataFormatPreference:['luminance-alpha','float32']}};const sessionRequest=navigator.xr.requestSession('immersive-ar',init);await initGL();session=await sessionRequest;layer=new XRWebGLLayer(session,gl,{alpha:true,depth:true,stencil:false,antialias:false});session.updateRenderState({baseLayer:layer});space=await session.requestReferenceSpace('local');if(typeof XRWebGLBinding!=='undefined'){try{xrBinding=new XRWebGLBinding(session,gl);}catch(e){xrBinding=null;}}else xrBinding=null;points=[];voxelIndex.clear();voxelCounts=[];freeEvidence.clear();lastCleanupPose=null;removedPoints=0;fusionWorkerBusy=false;if(fusionWorker)fusionWorker.postMessage({type:'clear'});frameRecords=[];poseDiagnostics=[];if(tsdfWorker)tsdfWorker.postMessage({type:'clear'});meshColorCache.clear();tsdfSurfaceCount=0;meshCount=0;$('meshCounter').textContent='Mesh-cache: 0 / 720.000';tsdfIntegratedFrames=0;$('tsdfStatus').textContent=tsdfWorker?'Engine resetten…':'Worker start bij eerste diepteframe';$('bundleDownload').disabled=true;$('poseDownload').disabled=true;frameCount=0;captures=0;lastCapture=0;ensureTsdfWorker();scanActive=true;overlayVisible=true;cameraSeen=false;depthSeen=false;refreshBuffer();$('frames').textContent='0';$('captures').textContent='0';$('resolution').textContent='—';$('cameraStatus').textContent=xrBinding?'Binding beschikbaar':'Binding ontbreekt';$('cameraResolution').textContent='—';$('stopScan').disabled=false;$('end').disabled=false;$('toggle').disabled=true;$('clear').disabled=true;cameraVisible=true;overlayVisible=true;$('cameraView').textContent='Camera aan';$('cameraView').classList.add('active');$('meshView').textContent='3D-model aan';$('meshView').classList.add('active');$('arControls').hidden=!session.enabledFeatures?.includes('dom-overlay');const granted=Array.from(session.enabledFeatures||[]);status('AR gestart. Toegekende functies: '+(granted.join(', ')||'niet gerapporteerd')+'. '+(session.enabledFeatures?.includes('dom-overlay')?'Bedieningsknoppen staan onderin beeld.':'Deze browser ondersteunt geen AR-overlayknoppen.')+' Scan loopt.');session.addEventListener('end',()=>{refreshBuffer();session=null;scanActive=false;depthAvailableNow=false;$('arControls').hidden=true;$('start').disabled=false;$('stopScan').disabled=true;$('end').disabled=true;refreshBuffer();status('AR-sessie beëindigd. '+meshCount.toLocaleString('nl-NL')+' driehoeken opgebouwd.');});session.requestAnimationFrame(onFrame);}catch(e){if(session){try{await session.end();}catch(_){}}session=null;$('arControls').hidden=true;$('start').disabled=false;status('AR-start mislukt: '+(e.message||e),'error');}}
 $('start').addEventListener('click',start);
 $('bundleDownload').addEventListener('click',downloadBundle);
