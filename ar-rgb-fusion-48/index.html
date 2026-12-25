@@ -97,7 +97,7 @@ function queueFusionFrame(view,depth,pixels){
 }
 function ensureTsdfWorker(){
  if(tsdfWorker)return tsdfWorker;
- tsdfWorker=new Worker('./tsdf-worker.js?v=48-worker-colorization-1',{type:'module'});
+ tsdfWorker=new Worker('./tsdf-worker.js?v=48-incremental-blocks-1',{type:'module'});
  tsdfWorker.onmessage=e=>{
   const m=e.data||{};
   if(m.type==='ready'){
