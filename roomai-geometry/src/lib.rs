@@ -357,6 +357,14 @@ impl OccupancyMap {
         Ok(updates)
     }
 
+    // True only when this exact 2cm world-space cell has repeated, predominantly free evidence.
+    pub fn is_confirmed_free(&self, x: f32, y: f32, z: f32, min_misses: u16) -> bool {
+        if !x.is_finite() || !y.is_finite() || !z.is_finite() || min_misses == 0 { return false; }
+        let s=self.voxel_size;
+        let key=((x/s).floor() as i32,(y/s).floor() as i32,(z/s).floor() as i32);
+        self.cells.get(&key).map(|cell| cell.log_odds <= -1.40 && cell.misses >= min_misses && cell.misses >= cell.hits.saturating_mul(3).saturating_add(min_misses)).unwrap_or(false)
+    }
+
     pub fn stats(&self) -> Vec<u32> {
         let mut free=0u32; let mut occupied=0u32; let mut uncertain=0u32;
         for cell in self.cells.values() {
@@ -378,10 +386,10 @@ mod tsdf_pruning_tests {
         tsdf.voxels.insert((0,0,0), Voxel { tsdf: 0.0, weight: 3.0, observations: 3, last_frame: 3 });
         tsdf.voxels.insert((4,0,0), Voxel { tsdf: 0.0, weight: 3.0, observations: 3, last_frame: 3 });
         tsdf.voxels.insert((8,0,0), Voxel { tsdf: 0.0, weight: 3.0, observations: 3, last_frame: 3 });
-        let mut occupancy = OccupancyMap { voxel_size: 0.05, cells: HashMap::new(), frames: 6 };
+        let mut occupancy = OccupancyMap { voxel_size: 0.02, cells: HashMap::new(), frames: 6 };
         occupancy.cells.insert((0,0,0), OccupancyVoxel { log_odds: -1.6, hits: 0, misses: 8, last_free_frame: 8, last_hit_frame: 0 });
-        occupancy.cells.insert((1,0,0), OccupancyVoxel { log_odds: 2.0, hits: 8, misses: 0, last_free_frame: 0, last_hit_frame: 8 });
-        occupancy.cells.insert((3,0,0), OccupancyVoxel { log_odds: -1.6, hits: 2, misses: 8, last_free_frame: 8, last_hit_frame: 2 });
+        occupancy.cells.insert((4,0,0), OccupancyVoxel { log_odds: 2.0, hits: 8, misses: 0, last_free_frame: 0, last_hit_frame: 8 });
+        occupancy.cells.insert((8,0,0), OccupancyVoxel { log_odds: -1.6, hits: 2, misses: 8, last_free_frame: 8, last_hit_frame: 2 });
         let removed = tsdf.prune_free_space(&occupancy, 6);
         assert_eq!(removed, 1);
         assert!(!tsdf.voxels.contains_key(&(0,0,0)));

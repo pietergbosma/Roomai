@@ -64,7 +64,7 @@ function triangleInfo(a,b,c){
  return {block,key,triangle:[...a,...b,...c]};
 }
 function hashKey(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return h>>>0;}
-function mergeIntoBlocks(mesh,m,depth){
+function mergeIntoBlocks(mesh,m,depth,occupancy,checkFreeSpace){
  let added=0,geometryUpdated=0,refreshed=0,skippedCapacity=0,processed=0;
  const pending=new Map(),aggregate={total:0,projected:0,depthMatched:0,sampled:0,cacheHits:0,grayFallback:0,noDepth:0,nearMiss:0,midMiss:0,farMiss:0,matchedErrorSum:0};
  let colorizeMs=0;
@@ -109,6 +109,24 @@ function mergeIntoBlocks(mesh,m,depth){
    }
   }
  }
+ // A capped TSDF extraction cannot prove absence. Independently remove only old
+ // render triangles whose three vertices all have repeated free-space evidence.
+ let freeSpaceRemoved=0;
+ if(checkFreeSpace){
+  for(const [id,block] of meshBlocks){
+   for(const [key,record] of block.triangles){
+    if(record.lastSeenFrame===frames)continue;
+    const t=record.triangle;
+    if(occupancy.is_confirmed_free(t[0],t[1],t[2],6)&&
+       occupancy.is_confirmed_free(t[3],t[4],t[5],6)&&
+       occupancy.is_confirmed_free(t[6],t[7],t[8],6)){
+     block.triangles.delete(key);block.freeSlots.push(record.slot);triangleTotal--;removed++;freeSpaceRemoved++;
+     if(!pending.has(id))pending.set(id,new Map());
+     pending.get(id).set(record.slot,new Float32Array(18));
+    }
+   }
+  }
+ }
  const coloredBlocks=[],transfer=[];
  for(const [id,updates] of pending){
   const block=meshBlocks.get(id);
@@ -130,7 +148,7 @@ function mergeIntoBlocks(mesh,m,depth){
  }
  const colorStats={...aggregate,meanMatchedError:aggregate.depthMatched?aggregate.matchedErrorSum/aggregate.depthMatched:null};
  const transferredBytes=transfer.reduce((n,b)=>n+b.byteLength,0);
- return {coloredBlocks,transfer,added,geometryUpdated,refreshed,removed,completeExtraction,processed,blocks:meshBlocks.size,skippedCapacity,cacheFull:triangleTotal>=TOTAL_TRIANGLE_LIMIT,colorizeMs,colorStats,transferredBytes};
+ return {coloredBlocks,transfer,added,geometryUpdated,refreshed,removed,freeSpaceRemoved,completeExtraction,processed,blocks:meshBlocks.size,skippedCapacity,cacheFull:triangleTotal>=TOTAL_TRIANGLE_LIMIT,colorizeMs,colorStats,transferredBytes};
 }
 self.onmessage=async e=>{const m=e.data||{};try{
  if(m.type==='init'){await ensure();self.postMessage({type:'ready'});return;}
@@ -145,12 +163,12 @@ self.onmessage=async e=>{const m=e.data||{};try{
  const prunedVoxels=frames%10===0?volume.prune_free_space(occupancy,6):0;
  if(frames===1||frames%10===0)availableTriangles=volume.surface_mesh_available_triangles();
  const extracted=volume.surface_mesh_spatial(MAX_EXTRACTED_TRIANGLES);
- const merged=mergeIntoBlocks(extracted,m,depth);
+ const merged=mergeIntoBlocks(extracted,m,depth,occupancy,frames%10===0);
  const {coloredBlocks,transfer}=merged;
  const changedTriangles=coloredBlocks.reduce((sum,b)=>sum+(b.fullData?b.usedTriangles:b.ranges.reduce((n,r)=>n+r.triangles,0)),0);
  self.postMessage({type:'integrated',frames,updates,voxels:volume.voxel_count(),prunedVoxels,
   coloredBlocks,colorizeMs:merged.colorizeMs,colorStats:merged.colorStats,triangles:triangleTotal,extractedTriangles:extracted.length/9,
-  added:merged.added,updated:merged.geometryUpdated,refreshed:merged.refreshed,removed:merged.removed,completeExtraction:merged.completeExtraction,processedTriangles:merged.processed,blocks:merged.blocks,changedBlocks:coloredBlocks.length,changedTriangles,transferredBytes:merged.transferredBytes,
+  added:merged.added,updated:merged.geometryUpdated,refreshed:merged.refreshed,removed:merged.removed,freeSpaceRemoved:merged.freeSpaceRemoved,completeExtraction:merged.completeExtraction,processedTriangles:merged.processed,blocks:merged.blocks,changedBlocks:coloredBlocks.length,changedTriangles,transferredBytes:merged.transferredBytes,
   skippedCapacity:merged.skippedCapacity,cacheFull:merged.cacheFull,availableTriangles,occupancyUpdates,occupancyStats},transfer);
  busy=false;
  }catch(err){busy=false;self.postMessage({type:'error',message:err?.message||String(err)});}};
