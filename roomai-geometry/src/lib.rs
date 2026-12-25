@@ -405,5 +405,9 @@ mod occupancy_tests {
         }
         let s=map.stats();
         assert!(n>0); assert!(s[0]>0); assert!(s[1]>0); assert!(s[2]>0); assert_eq!(s[4],5);
+        for cell in map.cells.values() {
+            assert!(cell.misses <= map.frames as u16, "free evidence must be counted at most once per frame");
+            assert!(cell.hits <= map.frames as u16, "surface evidence must be counted at most once per frame");
+        }
     }
 }
