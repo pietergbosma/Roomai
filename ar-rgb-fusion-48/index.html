@@ -27,7 +27,7 @@ let session=null,space=null,gl=null,layer=null,program=null,buffer=null,bgProgra
 let tsdfWorker=null,tsdfWorkerReady=false,tsdfWorkerBusy=false,tsdfPendingFrames=[],tsdfQueuedFrames=0,tsdfDroppedInvalid=0,tsdfDroppedQueue=0,tsdfSurfaceBuffer=null,tsdfSurfaceCount=0,meshColorCache=new Map();let lastColorDiagnostics=null;
 const mainPerf={readback:0,depthCopy:0,colorize:0,upload:0,capturePrep:0,frame:0};let perfFrameCounter=0,scanStartedAt=0;
 function recordPerf(key,ms){mainPerf[key]=mainPerf[key]===0?ms:mainPerf[key]*.8+ms*.2;}
-function updatePerfOverlay(){const el=$('perfOverlayStatus');if(!el)return;el.textContent='Hoofdthread · camera '+mainPerf.readback.toFixed(1)+' ms · diepte '+mainPerf.depthCopy.toFixed(1)+' ms · kleur '+mainPerf.colorize.toFixed(1)+' ms · upload '+mainPerf.upload.toFixed(1)+' ms · opname '+mainPerf.capturePrep.toFixed(1)+' ms · frame '+mainPerf.frame.toFixed(1)+' ms';}let fusionWorker=null,fusionWorkerBusy=false,fusionWorkerReady=false,meshBuffer=null,meshCount=0,meshProgram=null,meshPosLoc=null,meshColorLoc=null,meshAlphaLoc=null;
+function updatePerfOverlay(){const el=$('perfOverlayStatus');if(!el)return;el.textContent='Hoofdthread · camera '+mainPerf.readback.toFixed(1)+' ms · diepte '+mainPerf.depthCopy.toFixed(1)+' ms · kleur '+mainPerf.colorize.toFixed(1)+' ms · upload '+mainPerf.upload.toFixed(1)+' ms · opname '+mainPerf.capturePrep.toFixed(1)+' ms · frame '+mainPerf.frame.toFixed(1)+' ms';}let fusionWorker=null,fusionWorkerBusy=false,fusionWorkerReady=false,meshBuffer=null,meshGpuBlocks=new Map(),meshCount=0,meshProgram=null,meshPosLoc=null,meshColorLoc=null,meshAlphaLoc=null;
 let xrBinding=null,copyProgram=null,copyBuffer=null,copyPosLoc=null,copyUvLoc=null,copySamplerLoc=null,copyTexture=null,copyFbo=null;
 let frameRecords=[],poseDiagnostics=[],bundleCaptureBusy=false,frameCount=0,captures=0,points=[],voxelIndex=new Map(),voxelCounts=[],freeEvidence=new Map(),lastCleanupPose=null,removedPoints=0,lastCapture=0,scanActive=false,overlayVisible=true,cameraVisible=true,opacity=1,worldPointSize=.028,cameraSeen=false,depthSeen=false,depthAvailableNow=false,tsdfVolume=null,tsdfReady=null,tsdfError=null,tsdfIntegratedFrames=0;
 const VOXEL_LEVELS=[.005,.01,.02,.04],MAX_POINTS=100000;let resolutionCounts={'.01':0,'.02':0,'.04':0};
@@ -108,10 +108,15 @@ function ensureTsdfWorker(){
    tsdfWorkerBusy=false;tsdfIntegratedFrames=m.frames;
    meshCount=m.triangles||0;$('points').textContent=meshCount.toLocaleString('nl-NL');
    $('meshCounter').textContent='Mesh-cache: '+meshCount.toLocaleString('nl-NL')+' / 720.000';
-   if(m.coloredMesh&&gl&&meshBuffer){
-    recordPerf('colorize',m.colorizeMs||0);
-    const vertices=new Float32Array(m.coloredMesh);
-    const uploadStarted=performance.now();gl.bindBuffer(gl.ARRAY_BUFFER,meshBuffer);gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.DYNAMIC_DRAW);recordPerf('upload',performance.now()-uploadStarted);updatePerfOverlay();
+   if(m.coloredBlocks&&gl){
+    recordPerf('workerColorize',m.colorizeMs||0);
+    const uploadStarted=performance.now();
+    for(const block of m.coloredBlocks){
+     let gpu=meshGpuBlocks.get(block.id);
+     if(!gpu){gpu={buffer:gl.createBuffer(),triangles:0};meshGpuBlocks.set(block.id,gpu);}
+     gl.bindBuffer(gl.ARRAY_BUFFER,gpu.buffer);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(block.vertices),gl.DYNAMIC_DRAW);gpu.triangles=block.triangles;
+    }
+    recordPerf('upload',performance.now()-uploadStarted);updatePerfOverlay();
     if(m.colorStats){
      const s=m.colorStats,pct=n=>s.total?(100*n/s.total).toFixed(1)+'%':'—';
      const summary='Projectie '+s.projected.toLocaleString('nl-NL')+'/'+s.total.toLocaleString('nl-NL')+' ('+pct(s.projected)+') · diepte-match '+s.depthMatched.toLocaleString('nl-NL')+' ('+pct(s.depthMatched)+') · nieuw '+s.sampled.toLocaleString('nl-NL')+' · grijs '+s.grayFallback.toLocaleString('nl-NL');
@@ -236,10 +241,14 @@ function drawOverlay(pose){
   gl.uniformMatrix4fv(gl.getUniformLocation(meshProgram,'uView'),false,viewInv);
   gl.uniformMatrix4fv(gl.getUniformLocation(meshProgram,'uProjection'),false,view.projectionMatrix);
   gl.uniform1f(meshAlphaLoc,opacity);
-  gl.bindBuffer(gl.ARRAY_BUFFER,meshBuffer);
-  gl.enableVertexAttribArray(meshPosLoc);gl.vertexAttribPointer(meshPosLoc,3,gl.FLOAT,false,24,0);
-  gl.enableVertexAttribArray(meshColorLoc);gl.vertexAttribPointer(meshColorLoc,3,gl.FLOAT,false,24,12);
-  gl.drawArrays(gl.TRIANGLES,0,meshCount*3);
+  gl.enableVertexAttribArray(meshPosLoc);gl.enableVertexAttribArray(meshColorLoc);
+  for(const gpu of meshGpuBlocks.values()){
+   if(!gpu.triangles)continue;
+   gl.bindBuffer(gl.ARRAY_BUFFER,gpu.buffer);
+   gl.vertexAttribPointer(meshPosLoc,3,gl.FLOAT,false,24,0);
+   gl.vertexAttribPointer(meshColorLoc,3,gl.FLOAT,false,24,12);
+   gl.drawArrays(gl.TRIANGLES,0,gpu.triangles*3);
+  }
  }
 }
 function cleanupAgainstDepth(view,depth){
