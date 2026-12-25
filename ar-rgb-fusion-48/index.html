@@ -59,7 +59,7 @@ function makePerfReport(){
   '',
   'Betekenis: readback=camera GPU readPixels; depthCopy=kopiëren WebXR-diepte; colorize=CPU kleurtoewijzing mesh; upload=WebGL meshbuffer upload; capturePrep=exportframe voorbereiden; frame=totaal gemeten AR-frame callback.'
  ];
- return lines.join('\\n');
+ return lines.join('\n');
 }
 async function copyPerfReport(){
  const report=makePerfReport(),field=$('perfReportText'),out=$('reportStatus');
@@ -69,7 +69,7 @@ async function copyPerfReport(){
  out.textContent='Meetrapport gekopieerd. Plak het nu rechtstreeks in de chat.';out.className='status';
 }
 function downloadPerfReport(){
- const report=makePerfReport(),blob=new Blob([report+'\\n'],{type:'text/plain;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');
+ const report=makePerfReport(),blob=new Blob([report+'\n'],{type:'text/plain;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');
  a.href=url;a.download='roomai-v48-performance.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
  $('perfReportText').value=report;$('perfReportText').style.display='block';$('reportStatus').textContent='Meetrapport gedownload.';$('reportStatus').className='status';
 }
