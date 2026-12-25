@@ -60,7 +60,10 @@ function makePerfReport(){
   'GEMIDDELDE WORKER-TIJDEN (ms)',
   'workerColorize: '+mainPerf.workerColorize.toFixed(2),
   '',
-  'Betekenis: mesh-updatecijfers horen bij de laatste ontvangen update; gewijzigde blokken worden volledig opnieuw verwerkt. Meshdata overgedragen is worker→hoofdthread; GPU-upload is de data voor WebGL. workerColorize=CPU kleurtoewijzing in Web Worker; upload=WebGL upload op hoofdthread; frame=totaal gemeten AR-frame callback.'
+  'Meshmutaties laatste update: '+(meshUpdateStats.added||0)+' nieuw · '+(meshUpdateStats.updated||0)+' geometrisch bijgewerkt · '+(meshUpdateStats.refreshed||0)+' kleurverversingen · '+(meshUpdateStats.removed||0)+' verouderd verwijderd',
+  'TSDF-extractie volledig: '+(meshUpdateStats.completeExtraction?'ja':'nee, extractielimiet bereikt'),
+  '',
+  'Betekenis: mesh-updatecijfers horen bij de laatste ontvangen update. Alleen bij een volledige TSDF-extractie worden driehoeken die drie volledige extractierondes niet terugkomen verwijderd. Bij een extractie die de 240.000-driehoekengrens raakt, wordt niets op basis van afwezigheid verwijderd. Meshdata overgedragen is worker→hoofdthread; GPU-upload is de data voor WebGL. workerColorize=CPU kleurtoewijzing in Web Worker; upload=WebGL upload op hoofdthread; frame=totaal gemeten AR-frame callback.'
  ];
  return lines.join('\n');
 }
@@ -99,7 +102,7 @@ function queueFusionFrame(view,depth,pixels){
 }
 function ensureTsdfWorker(){
  if(tsdfWorker)return tsdfWorker;
- tsdfWorker=new Worker('./tsdf-worker.js?v=49-mesh-capacity-1',{type:'module'});
+ tsdfWorker=new Worker('./tsdf-worker.js?v=49-stale-prune-1',{type:'module'});
  tsdfWorker.onmessage=e=>{
   const m=e.data||{};
   if(m.type==='ready'){
@@ -113,7 +116,7 @@ function ensureTsdfWorker(){
    $('meshCounter').textContent='Mesh-cache: '+meshCount.toLocaleString('nl-NL')+' / 720.000';
    if(m.coloredBlocks&&gl){
     recordPerf('workerColorize',m.colorizeMs||0);
-    meshUpdateStats={changedBlocks:m.changedBlocks||m.coloredBlocks.length,changedTriangles:m.changedTriangles||0,transferredBytes:m.transferredBytes||0,uploadedBytes:0};
+    meshUpdateStats={changedBlocks:m.changedBlocks||m.coloredBlocks.length,changedTriangles:m.changedTriangles||0,transferredBytes:m.transferredBytes||0,uploadedBytes:0,added:m.added||0,updated:m.updated||0,refreshed:m.refreshed||0,removed:m.removed||0,completeExtraction:!!m.completeExtraction};
     const uploadStarted=performance.now();
     for(const block of m.coloredBlocks){
      let gpu=meshGpuBlocks.get(block.id);
@@ -146,7 +149,7 @@ function ensureTsdfWorker(){
    if(m.occupancyStats){const o=m.occupancyStats;$('occupancyStatus').textContent=o[0].toLocaleString('nl-NL')+' cellen · '+o[2].toLocaleString('nl-NL')+' bezet · '+o[1].toLocaleString('nl-NL')+' vrij · '+o[3].toLocaleString('nl-NL')+' onzeker · '+o[4]+' frames';}
    $('meshStatus').textContent='Worker: '+m.frames+' frames verwerkt · '+(m.updates||0).toLocaleString('nl-NL')+' voxelupdates · '+(m.extractedTriangles||0).toLocaleString('nl-NL')+' driehoeken uit TSDF · '+(m.added||0).toLocaleString('nl-NL')+' nieuw · wachtrij '+tsdfPendingFrames.length+'/8 · overgeslagen '+tsdfDroppedQueue;
    $('toggle').disabled=meshCount===0;$('clear').disabled=meshCount===0;
-   if(m.frames===1||m.frames%5===0)$('quality').textContent='Rust TSDF · '+m.updates+' voxelupdates · '+meshCount.toLocaleString('nl-NL')+' blijvend · '+(m.extractedTriangles||0).toLocaleString('nl-NL')+' actueel · '+(m.availableTriangles||0).toLocaleString('nl-NL')+' beschikbaar in TSDF · '+(m.blocks||0)+' blokken';
+   if(m.frames===1||m.frames%5===0)$('quality').textContent='Rust TSDF · '+m.updates+' voxelupdates · '+meshCount.toLocaleString('nl-NL')+' actief · '+(m.extractedTriangles||0).toLocaleString('nl-NL')+' actueel · '+(m.availableTriangles||0).toLocaleString('nl-NL')+' beschikbaar in TSDF · '+(m.removed||0)+' verouderd verwijderd · '+(m.blocks||0)+' blokken';
    dispatchPendingTsdfFrame();
   }
   else if(m.type==='cleared'){
