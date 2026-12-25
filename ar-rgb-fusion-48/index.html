@@ -99,7 +99,7 @@ function queueFusionFrame(view,depth,pixels){
 }
 function ensureTsdfWorker(){
  if(tsdfWorker)return tsdfWorker;
- tsdfWorker=new Worker('./tsdf-worker.js?v=48-mesh-metrics-1',{type:'module'});
+ tsdfWorker=new Worker('./tsdf-worker.js?v=48-triangle-slots-1',{type:'module'});
  tsdfWorker.onmessage=e=>{
   const m=e.data||{};
   if(m.type==='ready'){
@@ -117,10 +117,22 @@ function ensureTsdfWorker(){
     const uploadStarted=performance.now();
     for(const block of m.coloredBlocks){
      let gpu=meshGpuBlocks.get(block.id);
-     if(!gpu){gpu={buffer:gl.createBuffer(),triangles:0};meshGpuBlocks.set(block.id,gpu);}
-     gl.bindBuffer(gl.ARRAY_BUFFER,gpu.buffer);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(block.vertices),gl.DYNAMIC_DRAW);gpu.triangles=block.triangles;
+     if(!gpu){gpu={buffer:gl.createBuffer(),triangles:0,capacityTriangles:0};meshGpuBlocks.set(block.id,gpu);}
+     gl.bindBuffer(gl.ARRAY_BUFFER,gpu.buffer);
+     if(block.fullData){
+      gl.bufferData(gl.ARRAY_BUFFER,block.capacityTriangles*18*4,gl.DYNAMIC_DRAW);
+      const full=new Float32Array(block.fullData);
+      if(full.length){gl.bufferSubData(gl.ARRAY_BUFFER,0,full);meshUpdateStats.uploadedBytes+=full.byteLength;}
+      gpu.capacityTriangles=block.capacityTriangles;
+     }else{
+      for(const range of block.ranges||[]){
+       const patch=new Float32Array(range.data);
+       gl.bufferSubData(gl.ARRAY_BUFFER,range.startSlot*18*4,patch);
+       meshUpdateStats.uploadedBytes+=patch.byteLength;
+      }
+     }
+     gpu.triangles=block.usedTriangles;
     }
-    meshUpdateStats.uploadedBytes=meshUpdateStats.transferredBytes;
     recordPerf('upload',performance.now()-uploadStarted);updatePerfOverlay();
     if(m.colorStats){
      const s=m.colorStats,pct=n=>s.total?(100*n/s.total).toFixed(1)+'%':'—';
