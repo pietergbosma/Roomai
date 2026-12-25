@@ -25,7 +25,7 @@ window.addEventListener('error',e=>{const el=$('status');if(el){el.textContent='
 window.addEventListener('unhandledrejection',e=>{const el=$('status');if(el){el.textContent='Onverwachte fout: '+(e.reason?.message||String(e.reason));el.className='status error';}});
 let session=null,space=null,gl=null,layer=null,program=null,buffer=null,bgProgram=null,bgBuffer=null,posLoc=null,colorLoc=null,sizeLoc=null,viewLoc=null,projectionLoc=null,viewportHeightLoc=null,worldPointSizeLoc=null,alphaLoc=null;
 let tsdfWorker=null,tsdfWorkerReady=false,tsdfWorkerBusy=false,tsdfPendingFrames=[],tsdfQueuedFrames=0,tsdfDroppedInvalid=0,tsdfDroppedQueue=0,tsdfSurfaceBuffer=null,tsdfSurfaceCount=0,meshColorCache=new Map();let lastColorDiagnostics=null;
-const mainPerf={readback:0,depthCopy:0,colorize:0,workerColorize:0,upload:0,capturePrep:0,frame:0};let perfFrameCounter=0,scanStartedAt=0;
+const mainPerf={readback:0,depthCopy:0,colorize:0,workerColorize:0,upload:0,capturePrep:0,frame:0};let meshUpdateStats={changedBlocks:0,changedTriangles:0,transferredBytes:0,uploadedBytes:0};let perfFrameCounter=0,scanStartedAt=0;
 function recordPerf(key,ms){mainPerf[key]=mainPerf[key]===0?ms:mainPerf[key]*.8+ms*.2;}
 function updatePerfOverlay(){const el=$('perfOverlayStatus');if(!el)return;el.textContent='Hoofdthread · camera '+mainPerf.readback.toFixed(1)+' ms · diepte '+mainPerf.depthCopy.toFixed(1)+' ms · workerkleur '+mainPerf.workerColorize.toFixed(1)+' ms (worker) · upload '+mainPerf.upload.toFixed(1)+' ms · opname '+mainPerf.capturePrep.toFixed(1)+' ms · frame '+mainPerf.frame.toFixed(1)+' ms';}let fusionWorker=null,fusionWorkerBusy=false,fusionWorkerReady=false,meshBuffer=null,meshGpuBlocks=new Map(),meshCount=0,meshProgram=null,meshPosLoc=null,meshColorLoc=null,meshAlphaLoc=null;
 let xrBinding=null,copyProgram=null,copyBuffer=null,copyPosLoc=null,copyUvLoc=null,copySamplerLoc=null,copyTexture=null,copyFbo=null;
@@ -45,6 +45,8 @@ function makePerfReport(){
   'AR-frames: '+frameCount,
   'Diepteframes: '+captures,
   'Meshdriehoeken: '+meshCount,
+  'Laatste mesh-update: '+meshUpdateStats.changedBlocks+' blokken · '+meshUpdateStats.changedTriangles.toLocaleString('nl-NL')+' driehoeken opnieuw verwerkt',
+  'Meshdata overgedragen: '+(meshUpdateStats.transferredBytes/1048576).toFixed(2)+' MiB · GPU-upload: '+(meshUpdateStats.uploadedBytes/1048576).toFixed(2)+' MiB, laatste update',
   'Dieptekaart: '+($('resolution')?.textContent||'—'),
   'RGB-camera: '+($('cameraStatus')?.textContent||'—'),
   'RGB-diepte-uitlijning: '+($('colorDiagnostics')?.textContent||'—'),
@@ -58,7 +60,7 @@ function makePerfReport(){
   'GEMIDDELDE WORKER-TIJDEN (ms)',
   'workerColorize: '+mainPerf.workerColorize.toFixed(2),
   '',
-  'Betekenis: readback=camera GPU readPixels; depthCopy=kopiëren WebXR-diepte; workerColorize=CPU kleurtoewijzing in Web Worker; upload=WebGL upload van gewijzigde meshblokken op hoofdthread; capturePrep=exportframe voorbereiden; frame=totaal gemeten AR-frame callback.'
+  'Betekenis: mesh-updatecijfers horen bij de laatste ontvangen update; gewijzigde blokken worden volledig opnieuw verwerkt. Meshdata overgedragen is worker→hoofdthread; GPU-upload is de data voor WebGL. workerColorize=CPU kleurtoewijzing in Web Worker; upload=WebGL upload op hoofdthread; frame=totaal gemeten AR-frame callback.'
  ];
  return lines.join('\n');
 }
@@ -97,7 +99,7 @@ function queueFusionFrame(view,depth,pixels){
 }
 function ensureTsdfWorker(){
  if(tsdfWorker)return tsdfWorker;
- tsdfWorker=new Worker('./tsdf-worker.js?v=48-incremental-blocks-1',{type:'module'});
+ tsdfWorker=new Worker('./tsdf-worker.js?v=48-mesh-metrics-1',{type:'module'});
  tsdfWorker.onmessage=e=>{
   const m=e.data||{};
   if(m.type==='ready'){
@@ -111,12 +113,14 @@ function ensureTsdfWorker(){
    $('meshCounter').textContent='Mesh-cache: '+meshCount.toLocaleString('nl-NL')+' / 720.000';
    if(m.coloredBlocks&&gl){
     recordPerf('workerColorize',m.colorizeMs||0);
+    meshUpdateStats={changedBlocks:m.changedBlocks||m.coloredBlocks.length,changedTriangles:m.changedTriangles||0,transferredBytes:m.transferredBytes||0,uploadedBytes:0};
     const uploadStarted=performance.now();
     for(const block of m.coloredBlocks){
      let gpu=meshGpuBlocks.get(block.id);
      if(!gpu){gpu={buffer:gl.createBuffer(),triangles:0};meshGpuBlocks.set(block.id,gpu);}
      gl.bindBuffer(gl.ARRAY_BUFFER,gpu.buffer);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(block.vertices),gl.DYNAMIC_DRAW);gpu.triangles=block.triangles;
     }
+    meshUpdateStats.uploadedBytes=meshUpdateStats.transferredBytes;
     recordPerf('upload',performance.now()-uploadStarted);updatePerfOverlay();
     if(m.colorStats){
      const s=m.colorStats,pct=n=>s.total?(100*n/s.total).toFixed(1)+'%':'—';

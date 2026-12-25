@@ -99,9 +99,10 @@ self.onmessage=async e=>{const m=e.data||{};try{
   coloredBlocks.push({id:delta.id,vertices:colored.vertices.buffer,triangles:delta.triangles});transfer.push(colored.vertices.buffer);
  }
  const colorStats={...aggregate,meanMatchedError:aggregate.depthMatched?aggregate.matchedErrorSum/aggregate.depthMatched:null};
+ const changedTriangles=coloredBlocks.reduce((sum,b)=>sum+b.triangles,0),transferredBytes=coloredBlocks.reduce((sum,b)=>sum+b.vertices.byteLength,0);
  self.postMessage({type:'integrated',frames,updates,voxels:volume.voxel_count(),
   coloredBlocks,colorizeMs,colorStats,triangles:triangleTotal,extractedTriangles:extracted.length/9,
-  added:merged.added,updated:merged.updated,blocks:merged.blocks,changedBlocks:coloredBlocks.length,fullBlocks:merged.fullBlocks,
+  added:merged.added,updated:merged.updated,blocks:merged.blocks,changedBlocks:coloredBlocks.length,changedTriangles,transferredBytes,fullBlocks:merged.fullBlocks,
   skippedCapacity:merged.skippedCapacity,cacheFull:merged.cacheFull,availableTriangles,occupancyUpdates,occupancyStats},transfer);
  busy=false;
  }catch(err){busy=false;self.postMessage({type:'error',message:err?.message||String(err)});}};
