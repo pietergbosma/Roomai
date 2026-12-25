@@ -163,6 +163,12 @@ jobs:
         run: node --input-type=module --check < ar-rgb-fusion-48/tsdf-worker.js
       - name: Check v48 inline JavaScript syntax
         run: sed -n '/<script>/,/<\/script>/p' ar-rgb-fusion-48/index.html | sed '1d;$d' | node --check
+      - name: Check v49 shared WASM dependency
+        run: test -s ar-rgb-fusion-48/wasm/roomai_geometry.js && test -s ar-rgb-fusion-48/wasm/roomai_geometry_bg.wasm
+      - name: Check v49 TSDF worker syntax
+        run: node --input-type=module --check < ar-rgb-fusion-49/tsdf-worker.js
+      - name: Check v49 inline JavaScript syntax
+        run: sed -n '/<script>/,/<\/script>/p' ar-rgb-fusion-49/index.html | sed '1d;$d' | node --check
       - name: Configure Pages
         uses: actions/configure-pages@v5
         with:
