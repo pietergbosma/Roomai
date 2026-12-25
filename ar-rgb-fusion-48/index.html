@@ -52,10 +52,11 @@ function makePerfReport(){
   'GEMIDDELDE HOOFDTHREAD-TIJDEN (ms)',
   'readback: '+mainPerf.readback.toFixed(2),
   'depthCopy: '+mainPerf.depthCopy.toFixed(2),
-  'workerColorize: '+mainPerf.workerColorize.toFixed(2),
   'upload: '+mainPerf.upload.toFixed(2),
   'capturePrep: '+mainPerf.capturePrep.toFixed(2),
   'frame: '+mainPerf.frame.toFixed(2),
+  'GEMIDDELDE WORKER-TIJDEN (ms)',
+  'workerColorize: '+mainPerf.workerColorize.toFixed(2),
   '',
   'Betekenis: readback=camera GPU readPixels; depthCopy=kopiëren WebXR-diepte; workerColorize=CPU kleurtoewijzing in Web Worker; upload=WebGL upload van gewijzigde meshblokken op hoofdthread; capturePrep=exportframe voorbereiden; frame=totaal gemeten AR-frame callback.'
  ];
