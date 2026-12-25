@@ -204,6 +204,26 @@ impl TsdfVolume {
         total
     }
 
+    // Remove TSDF voxels only where repeated occupancy rays provide strong free-space evidence.
+    // Occupancy uses a coarser grid; test each TSDF voxel center against that grid.
+    pub fn prune_free_space(&mut self, occupancy: &OccupancyMap, min_misses: u16) -> u32 {
+        if min_misses == 0 { return 0; }
+        let occ_size = occupancy.voxel_size;
+        let tsdf_size = self.voxel_size;
+        let before = self.voxels.len();
+        self.voxels.retain(|&(x,y,z), _| {
+            let wx = (x as f32 + 0.5) * tsdf_size;
+            let wy = (y as f32 + 0.5) * tsdf_size;
+            let wz = (z as f32 + 0.5) * tsdf_size;
+            let key = ((wx/occ_size).floor() as i32, (wy/occ_size).floor() as i32, (wz/occ_size).floor() as i32);
+            match occupancy.cells.get(&key) {
+                Some(cell) => !(cell.log_odds <= -1.40 && cell.misses >= min_misses && cell.misses >= cell.hits.saturating_mul(3).saturating_add(min_misses)),
+                None => true,
+            }
+        });
+        (before - self.voxels.len()) as u32
+    }
+
     pub fn voxel_count(&self) -> usize { self.voxels.len() }
     pub fn frame_count(&self) -> u32 { self.frames }
     pub fn clear(&mut self) { self.voxels.clear(); self.frames = 0; }
@@ -259,7 +279,7 @@ mod tests {
 }
 
 #[derive(Clone, Copy, Default)]
-struct OccupancyVoxel { log_odds: f32, hits: u16, misses: u16 }
+struct OccupancyVoxel { log_odds: f32, hits: u16, misses: u16, last_free_frame: u32, last_hit_frame: u32 }
 
 #[wasm_bindgen]
 pub struct OccupancyMap {
@@ -289,7 +309,7 @@ impl OccupancyMap {
            c2w.iter().any(|v| !v.is_finite()) {
             return Err(JsValue::from_str("Ongeldige occupancy-invoer"));
         }
-        let s=self.voxel_size; let mut updates=0u32;
+        let s=self.voxel_size; let mut updates=0u32; let frame_id=self.frames+1;
         for v in (0..h).step_by(stride as usize) {
             for u in (0..w).step_by(stride as usize) {
                 let z=depth[v*w+u];
@@ -306,8 +326,12 @@ impl OccupancyMap {
                     let wz=c2w[8]*x+c2w[9]*y+c2w[10]*t+c2w[11];
                     let key=((wx/s).floor() as i32,(wy/s).floor() as i32,(wz/s).floor() as i32);
                     let cell=self.cells.entry(key).or_default();
-                    cell.log_odds=(cell.log_odds-0.20).max(-2.2);
-                    cell.misses=cell.misses.saturating_add(1); updates+=1;
+                    if cell.last_free_frame != frame_id && cell.last_hit_frame != frame_id {
+                        cell.log_odds=(cell.log_odds-0.20).max(-2.2);
+                        cell.misses=cell.misses.saturating_add(1);
+                        cell.last_free_frame=frame_id;
+                        updates+=1;
+                    }
                     t+=s*0.8/len;
                 }
                 let x=rx*z; let y=ry*z;
@@ -316,8 +340,17 @@ impl OccupancyMap {
                 let wz=c2w[8]*x+c2w[9]*y+c2w[10]*z+c2w[11];
                 let key=((wx/s).floor() as i32,(wy/s).floor() as i32,(wz/s).floor() as i32);
                 let cell=self.cells.entry(key).or_default();
-                cell.log_odds=(cell.log_odds+0.35).min(2.2);
-                cell.hits=cell.hits.saturating_add(1); updates+=1;
+                if cell.last_hit_frame != frame_id {
+                    // A measured surface wins over any free-ray vote for this cell in the same frame.
+                    if cell.last_free_frame == frame_id {
+                        cell.log_odds=(cell.log_odds+0.20).min(2.2);
+                        cell.misses=cell.misses.saturating_sub(1);
+                    }
+                    cell.log_odds=(cell.log_odds+0.35).min(2.2);
+                    cell.hits=cell.hits.saturating_add(1);
+                    cell.last_hit_frame=frame_id;
+                    updates+=1;
+                }
             }
         }
         self.frames+=1;
@@ -337,6 +370,28 @@ impl OccupancyMap {
 }
 
 #[cfg(test)]
+mod tsdf_pruning_tests {
+    use super::*;
+    #[test]
+    fn prunes_only_repeatedly_observed_free_space() {
+        let mut tsdf = TsdfVolume { voxel_size: 0.02, truncation: 0.06, voxels: HashMap::new(), frames: 0 };
+        tsdf.voxels.insert((0,0,0), Voxel { tsdf: 0.0, weight: 3.0, observations: 3, last_frame: 3 });
+        tsdf.voxels.insert((4,0,0), Voxel { tsdf: 0.0, weight: 3.0, observations: 3, last_frame: 3 });
+        tsdf.voxels.insert((8,0,0), Voxel { tsdf: 0.0, weight: 3.0, observations: 3, last_frame: 3 });
+        let mut occupancy = OccupancyMap { voxel_size: 0.05, cells: HashMap::new(), frames: 6 };
+        occupancy.cells.insert((0,0,0), OccupancyVoxel { log_odds: -1.6, hits: 0, misses: 8, last_free_frame: 8, last_hit_frame: 0 });
+        occupancy.cells.insert((1,0,0), OccupancyVoxel { log_odds: 2.0, hits: 8, misses: 0, last_free_frame: 0, last_hit_frame: 8 });
+        occupancy.cells.insert((3,0,0), OccupancyVoxel { log_odds: -1.6, hits: 2, misses: 8, last_free_frame: 8, last_hit_frame: 2 });
+        let removed = tsdf.prune_free_space(&occupancy, 6);
+        assert_eq!(removed, 1);
+        assert!(!tsdf.voxels.contains_key(&(0,0,0)));
+        assert!(tsdf.voxels.contains_key(&(4,0,0)), "occupied cells must be preserved");
+        assert!(tsdf.voxels.contains_key(&(8,0,0)), "mixed evidence must be preserved");
+    }
+}
+
+
+#[cfg(test)]
 mod occupancy_tests {
     use super::*;
     #[test]
@@ -350,5 +405,9 @@ mod occupancy_tests {
         }
         let s=map.stats();
         assert!(n>0); assert!(s[0]>0); assert!(s[1]>0); assert!(s[2]>0); assert_eq!(s[4],5);
+        for cell in map.cells.values() {
+            assert!(cell.misses <= map.frames as u16, "free evidence must be counted at most once per frame");
+            assert!(cell.hits <= map.frames as u16, "surface evidence must be counted at most once per frame");
+        }
     }
 }

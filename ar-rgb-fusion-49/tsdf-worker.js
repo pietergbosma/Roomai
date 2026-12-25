@@ -53,7 +53,7 @@ function colorizeMesh(xyz,rgb,width,height,K,c2w,depth,depthWidth,depthHeight){
 
 const BLOCK_SIZE=.32,TOTAL_TRIANGLE_LIMIT=720000,MAX_EXTRACTED_TRIANGLES=240000,STALE_COMPLETE_PASSES=3,OCCUPANCY_STRIDE=6;
 let meshBlocks=new Map(),triangleTotal=0,availableTriangles=0;
-async function ensure(){if(volume&&occupancy)return;await init();if(!volume)volume=new TsdfVolume(VOXEL,TRUNC);if(!occupancy)occupancy=new OccupancyMap(.05);}
+async function ensure(){if(volume&&occupancy)return;await init();if(!volume)volume=new TsdfVolume(VOXEL,TRUNC);if(!occupancy)occupancy=new OccupancyMap(.02);}
 function triangleInfo(a,b,c){
  const cx=(a[0]+b[0]+c[0])/3,cy=(a[1]+b[1]+c[1])/3,cz=(a[2]+b[2]+c[2])/3;
  const ab=[b[0]-a[0],b[1]-a[1],b[2]-a[2]],ac=[c[0]-a[0],c[1]-a[1],c[2]-a[2]];
@@ -142,12 +142,13 @@ self.onmessage=async e=>{const m=e.data||{};try{
  const occupancyUpdates=occupancy.integrate_depth_frame(depth,m.width,m.height,m.fx,m.fy,m.cx,m.cy,pose,OCCUPANCY_STRIDE);
  const occupancyStats=occupancy.stats();
  frames++;
+ const prunedVoxels=frames%10===0?volume.prune_free_space(occupancy,6):0;
  if(frames===1||frames%10===0)availableTriangles=volume.surface_mesh_available_triangles();
  const extracted=volume.surface_mesh_spatial(MAX_EXTRACTED_TRIANGLES);
  const merged=mergeIntoBlocks(extracted,m,depth);
  const {coloredBlocks,transfer}=merged;
  const changedTriangles=coloredBlocks.reduce((sum,b)=>sum+(b.fullData?b.usedTriangles:b.ranges.reduce((n,r)=>n+r.triangles,0)),0);
- self.postMessage({type:'integrated',frames,updates,voxels:volume.voxel_count(),
+ self.postMessage({type:'integrated',frames,updates,voxels:volume.voxel_count(),prunedVoxels,
   coloredBlocks,colorizeMs:merged.colorizeMs,colorStats:merged.colorStats,triangles:triangleTotal,extractedTriangles:extracted.length/9,
   added:merged.added,updated:merged.geometryUpdated,refreshed:merged.refreshed,removed:merged.removed,completeExtraction:merged.completeExtraction,processedTriangles:merged.processed,blocks:merged.blocks,changedBlocks:coloredBlocks.length,changedTriangles,transferredBytes:merged.transferredBytes,
   skippedCapacity:merged.skippedCapacity,cacheFull:merged.cacheFull,availableTriangles,occupancyUpdates,occupancyStats},transfer);
