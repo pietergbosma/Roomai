@@ -64,19 +64,18 @@ function triangleInfo(a,b,c){
  return {block,key,triangle:[...a,...b,...c]};
 }
 function mergeIntoBlocks(mesh){
- let added=0,updated=0,skippedCapacity=0;
+ let added=0,updated=0,skippedCapacity=0;const changed=new Set();
  for(let i=0;i+8<mesh.length;i+=9){
   const info=triangleInfo([mesh[i],mesh[i+1],mesh[i+2]],[mesh[i+3],mesh[i+4],mesh[i+5]],[mesh[i+6],mesh[i+7],mesh[i+8]]);
   let block=meshBlocks.get(info.block);
   if(!block){if(triangleTotal>=TOTAL_TRIANGLE_LIMIT){skippedCapacity++;continue;}block=new Map();meshBlocks.set(info.block,block);}
-  if(block.has(info.key)){block.set(info.key,info.triangle);updated++;}
-  else if(triangleTotal<TOTAL_TRIANGLE_LIMIT){block.set(info.key,info.triangle);triangleTotal++;added++;}
+  if(block.has(info.key)){block.set(info.key,info.triangle);updated++;changed.add(info.block);}
+  else if(triangleTotal<TOTAL_TRIANGLE_LIMIT){block.set(info.key,info.triangle);triangleTotal++;added++;changed.add(info.block);}
   else skippedCapacity++;
  }
- const fullBlocks=0;
- const packed=new Float32Array(triangleTotal*9);let offset=0;
- for(const block of meshBlocks.values())for(const tri of block.values()){packed.set(tri,offset);offset+=9;}
- return {packed,added,updated,blocks:meshBlocks.size,fullBlocks,skippedCapacity,cacheFull:triangleTotal>=TOTAL_TRIANGLE_LIMIT};
+ const deltas=[];
+ for(const id of changed){const block=meshBlocks.get(id),packed=new Float32Array(block.size*9);let offset=0;for(const tri of block.values()){packed.set(tri,offset);offset+=9;}deltas.push({id,xyz:packed.buffer,triangles:block.size});}
+ return {deltas,added,updated,blocks:meshBlocks.size,fullBlocks:0,skippedCapacity,cacheFull:triangleTotal>=TOTAL_TRIANGLE_LIMIT};
 }
 self.onmessage=async e=>{const m=e.data||{};try{
  if(m.type==='init'){await ensure();self.postMessage({type:'ready'});return;}
@@ -90,13 +89,19 @@ self.onmessage=async e=>{const m=e.data||{};try{
  frames++;
  if(frames===1||frames%10===0)availableTriangles=volume.surface_mesh_available_triangles();
  const extracted=volume.surface_mesh_spatial(240000);
- const merged=mergeIntoBlocks(extracted);
- const colored=colorizeMesh(merged.packed,m.rgb?new Uint8Array(m.rgb):null,m.rgbWidth||0,m.rgbHeight||0,m.rgbK,m.rgbC2w,depth,m.width,m.height);
+ const merged=mergeIntoBlocks(extracted),coloredBlocks=[],transfer=[];
+ const aggregate={total:0,projected:0,depthMatched:0,sampled:0,cacheHits:0,grayFallback:0,noDepth:0,nearMiss:0,midMiss:0,farMiss:0,matchedErrorSum:0};
+ let colorizeMs=0;
+ for(const delta of merged.deltas){
+  const colored=colorizeMesh(new Float32Array(delta.xyz),m.rgb?new Uint8Array(m.rgb):null,m.rgbWidth||0,m.rgbHeight||0,m.rgbK,m.rgbC2w,depth,m.width,m.height);
+  colorizeMs+=colored.ms;Object.keys(aggregate).forEach(k=>{if(k!=='matchedErrorSum')aggregate[k]+=colored.stats[k]||0;});
+  if(colored.stats.meanMatchedError!==null)aggregate.matchedErrorSum+=colored.stats.meanMatchedError*colored.stats.depthMatched;
+  coloredBlocks.push({id:delta.id,vertices:colored.vertices.buffer,triangles:delta.triangles});transfer.push(colored.vertices.buffer);
+ }
+ const colorStats={...aggregate,meanMatchedError:aggregate.depthMatched?aggregate.matchedErrorSum/aggregate.depthMatched:null};
  self.postMessage({type:'integrated',frames,updates,voxels:volume.voxel_count(),
-  coloredMesh:colored.vertices.buffer,colorizeMs:colored.ms,colorStats:colored.stats,
-  triangles:triangleTotal,extractedTriangles:extracted.length/9,
-  added:merged.added,updated:merged.updated,blocks:merged.blocks,fullBlocks:merged.fullBlocks,
-  skippedCapacity:merged.skippedCapacity,cacheFull:merged.cacheFull,availableTriangles,occupancyUpdates,occupancyStats},
-  [colored.vertices.buffer]);
+  coloredBlocks,colorizeMs,colorStats,triangles:triangleTotal,extractedTriangles:extracted.length/9,
+  added:merged.added,updated:merged.updated,blocks:merged.blocks,changedBlocks:coloredBlocks.length,fullBlocks:merged.fullBlocks,
+  skippedCapacity:merged.skippedCapacity,cacheFull:merged.cacheFull,availableTriangles,occupancyUpdates,occupancyStats},transfer);
  busy=false;
  }catch(err){busy=false;self.postMessage({type:'error',message:err?.message||String(err)});}};
