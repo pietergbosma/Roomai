@@ -27,7 +27,7 @@ let session=null,space=null,gl=null,layer=null,program=null,buffer=null,bgProgra
 let tsdfWorker=null,tsdfWorkerReady=false,tsdfWorkerBusy=false,tsdfPendingFrames=[],tsdfQueuedFrames=0,tsdfDroppedInvalid=0,tsdfDroppedQueue=0,tsdfSurfaceBuffer=null,tsdfSurfaceCount=0,meshColorCache=new Map();let lastColorDiagnostics=null;
 const mainPerf={readback:0,depthCopy:0,colorize:0,upload:0,capturePrep:0,frame:0};let perfFrameCounter=0,scanStartedAt=0;
 function recordPerf(key,ms){mainPerf[key]=mainPerf[key]===0?ms:mainPerf[key]*.8+ms*.2;}
-function updatePerfOverlay(){const el=$('perfOverlayStatus');if(!el)return;el.textContent='Hoofdthread · camera '+mainPerf.readback.toFixed(1)+' ms · diepte '+mainPerf.depthCopy.toFixed(1)+' ms · kleur worker '+mainPerf.colorize.toFixed(1)+' ms · upload '+mainPerf.upload.toFixed(1)+' ms · opname '+mainPerf.capturePrep.toFixed(1)+' ms · frame '+mainPerf.frame.toFixed(1)+' ms';}let fusionWorker=null,fusionWorkerBusy=false,fusionWorkerReady=false,meshBuffer=null,meshCount=0,meshProgram=null,meshPosLoc=null,meshColorLoc=null,meshAlphaLoc=null;
+function updatePerfOverlay(){const el=$('perfOverlayStatus');if(!el)return;el.textContent='Hoofdthread · camera '+mainPerf.readback.toFixed(1)+' ms · diepte '+mainPerf.depthCopy.toFixed(1)+' ms · kleur '+mainPerf.colorize.toFixed(1)+' ms · upload '+mainPerf.upload.toFixed(1)+' ms · opname '+mainPerf.capturePrep.toFixed(1)+' ms · frame '+mainPerf.frame.toFixed(1)+' ms';}let fusionWorker=null,fusionWorkerBusy=false,fusionWorkerReady=false,meshBuffer=null,meshCount=0,meshProgram=null,meshPosLoc=null,meshColorLoc=null,meshAlphaLoc=null;
 let xrBinding=null,copyProgram=null,copyBuffer=null,copyPosLoc=null,copyUvLoc=null,copySamplerLoc=null,copyTexture=null,copyFbo=null;
 let frameRecords=[],poseDiagnostics=[],bundleCaptureBusy=false,frameCount=0,captures=0,points=[],voxelIndex=new Map(),voxelCounts=[],freeEvidence=new Map(),lastCleanupPose=null,removedPoints=0,lastCapture=0,scanActive=false,overlayVisible=true,cameraVisible=true,opacity=1,worldPointSize=.028,cameraSeen=false,depthSeen=false,depthAvailableNow=false,tsdfVolume=null,tsdfReady=null,tsdfError=null,tsdfIntegratedFrames=0;
 const VOXEL_LEVELS=[.005,.01,.02,.04],MAX_POINTS=100000;let resolutionCounts={'.01':0,'.02':0,'.04':0};
@@ -52,7 +52,7 @@ function makePerfReport(){
   'GEMIDDELDE HOOFDTHREAD-TIJDEN (ms)',
   'readback: '+mainPerf.readback.toFixed(2),
   'depthCopy: '+mainPerf.depthCopy.toFixed(2),
-  'colorize (worker): '+mainPerf.colorize.toFixed(2),
+  'colorize: '+mainPerf.colorize.toFixed(2),
   'upload: '+mainPerf.upload.toFixed(2),
   'capturePrep: '+mainPerf.capturePrep.toFixed(2),
   'frame: '+mainPerf.frame.toFixed(2),
@@ -108,10 +108,10 @@ function ensureTsdfWorker(){
    tsdfWorkerBusy=false;tsdfIntegratedFrames=m.frames;
    meshCount=m.triangles||0;$('points').textContent=meshCount.toLocaleString('nl-NL');
    $('meshCounter').textContent='Mesh-cache: '+meshCount.toLocaleString('nl-NL')+' / 720.000';
-   if(m.coloredMesh&&gl&&meshBuffer){
-    const vertices=new Float32Array(m.coloredMesh);
-    if(m.colorDiagnostics){const d=m.colorDiagnostics,total=d.total||0,pct=n=>total?(100*n/total).toFixed(1)+'%':'—';const summary='Projectie '+(d.projected||0).toLocaleString('nl-NL')+'/'+total.toLocaleString('nl-NL')+' ('+pct(d.projected||0)+') · diepte-match '+(d.depthMatched||0).toLocaleString('nl-NL')+' ('+pct(d.depthMatched||0)+') · nieuw '+(d.sampled||0).toLocaleString('nl-NL')+' · grijs '+(d.grayFallback||0).toLocaleString('nl-NL');$('cameraStatus').textContent=summary;$('colorDiagnostics').textContent=pct(d.depthMatched||0)+' match · '+(d.grayFallback||0).toLocaleString('nl-NL')+' grijs';$('colorOverlayStatus').textContent='RGB: '+pct(d.projected||0)+' geprojecteerd · '+pct(d.depthMatched||0)+' diepte-match · '+(d.grayFallback||0).toLocaleString('nl-NL')+' grijs';$('quality').textContent='RGB-diagnose · '+summary+' · diepte zonder geldige buur '+(d.noDepth||0).toLocaleString('nl-NL')+' · afwijking 4–8cm '+(d.nearMiss||0).toLocaleString('nl-NL')+' · 8–15cm '+(d.midMiss||0).toLocaleString('nl-NL')+' · >15cm '+(d.farMiss||0).toLocaleString('nl-NL')+' · gemiddelde matchafwijking '+(d.meanMatchedError==null?'—':(d.meanMatchedError*100).toFixed(1)+' cm');}
-    recordPerf('colorize',m.colorizeMs||0);const uploadStarted=performance.now();gl.bindBuffer(gl.ARRAY_BUFFER,meshBuffer);gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.DYNAMIC_DRAW);recordPerf('upload',performance.now()-uploadStarted);updatePerfOverlay();
+   if(m.mesh&&gl&&meshBuffer){
+    const xyz=new Float32Array(m.mesh);
+    const vertices=colorizeTsdfMesh(xyz,m.rgb?new Uint8Array(m.rgb):null,m.rgbWidth||0,m.rgbHeight||0,m.rgbK,m.rgbC2w,m.depth?new Float32Array(m.depth):null,m.depthWidth||0,m.depthHeight||0);
+    const uploadStarted=performance.now();gl.bindBuffer(gl.ARRAY_BUFFER,meshBuffer);gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.DYNAMIC_DRAW);recordPerf('upload',performance.now()-uploadStarted);updatePerfOverlay();
    }
    $('tsdfStatus').textContent=m.voxels.toLocaleString('nl-NL')+' voxels · '+m.frames+' frames · '+meshCount.toLocaleString('nl-NL')+' bewaard · '+(m.added||0).toLocaleString('nl-NL')+' nieuw · '+(m.updated||0).toLocaleString('nl-NL')+' bijgewerkt · '+(m.blocks||0)+' blokken · '+(m.skippedCapacity||0).toLocaleString('nl-NL')+' geweigerd door totaalbudget'+(m.cacheFull?' · totaalbudget bereikt':'');
    if(m.occupancyStats){const o=m.occupancyStats;$('occupancyStatus').textContent=o[0].toLocaleString('nl-NL')+' cellen · '+o[2].toLocaleString('nl-NL')+' bezet · '+o[1].toLocaleString('nl-NL')+' vrij · '+o[3].toLocaleString('nl-NL')+' onzeker · '+o[4]+' frames';}
@@ -162,6 +162,72 @@ function queueTsdfFrame(depth,width,height,Kd,c2w,pixels,rgbWidth,rgbHeight,rgbK
  $('meshStatus').textContent='Worker: '+(tsdfWorkerReady?(tsdfWorkerBusy?'bezig':'gereed'):'opstarten')+' · '+tsdfPendingFrames.length+' frames in wachtrij · '+tsdfQueuedFrames+' ingepland · '+tsdfDroppedQueue+' overgeslagen';
  dispatchPendingTsdfFrame();
  return true;
+}
+function colorizeTsdfMesh(xyz,rgb,width,height,K,c2w,depth,depthWidth,depthHeight){
+ const started=performance.now();const out=new Float32Array(xyz.length/3*6);
+ const total=xyz.length/3,canSample=!!(rgb&&width>0&&height>0&&K&&c2w&&depth&&depthWidth>0&&depthHeight>0);
+ const r00=c2w?.[0]??1,r01=c2w?.[1]??0,r02=c2w?.[2]??0;
+ const r10=c2w?.[4]??0,r11=c2w?.[5]??1,r12=c2w?.[6]??0;
+ const r20=c2w?.[8]??0,r21=c2w?.[9]??0,r22=c2w?.[10]??1;
+ const tx=c2w?.[3]??0,ty=c2w?.[7]??0,tz=c2w?.[11]??0;
+ let sampled=0,projected=0,frontFacing=0,depthCandidates=0,depthMatched=0,cacheHits=0,coloredVertices=0;
+ let noDepth=0,nearMiss=0,midMiss=0,farMiss=0,matchedErrorSum=0;
+ for(let i=0;i<total;i++){
+  const x=xyz[i*3],y=xyz[i*3+1],z=xyz[i*3+2],key=Math.round(x/.02)+','+Math.round(y/.02)+','+Math.round(z/.02);
+  let color=meshColorCache.get(key)||[.58,.60,.62];
+  if(meshColorCache.has(key))cacheHits++;
+  if(canSample){
+   const dx=x-tx,dy=y-ty,dz=z-tz;
+   const cx=r00*dx+r10*dy+r20*dz,cy=r01*dx+r11*dy+r21*dz,cz=r02*dx+r12*dy+r22*dz;
+   if(cz>.12){
+    frontFacing++;
+    const u=Math.round(K[0]*cx/cz+K[2]),v=Math.round(K[4]*cy/cz+K[5]);
+    if(u>=0&&u<width&&v>=0&&v<height){
+     projected++;
+     const du0=Math.floor((u+.5)*depthWidth/width),dv0=Math.floor((v+.5)*depthHeight/height);
+     let bestDiff=Infinity;
+     for(let oy=-1;oy<=1;oy++)for(let ox=-1;ox<=1;ox++){
+      const du=du0+ox,dv=dv0+oy;
+      if(du<0||du>=depthWidth||dv<0||dv>=depthHeight)continue;
+      const observed=depth[dv*depthWidth+du];
+      if(Number.isFinite(observed)){
+       depthCandidates++;
+       const diff=Math.abs(observed-cz);
+       if(diff<bestDiff)bestDiff=diff;
+      }
+     }
+     const tolerance=Math.max(.04,cz*.02);
+     if(bestDiff<=tolerance){
+      depthMatched++;matchedErrorSum+=bestDiff;
+      const idx=((height-1-v)*width+u)*4;
+      if(idx>=0&&idx+2<rgb.length){
+       const fresh=[rgb[idx]/255,rgb[idx+1]/255,rgb[idx+2]/255];
+       color=meshColorCache.has(key)?color.map((old,j)=>old*.72+fresh[j]*.28):fresh;
+       meshColorCache.set(key,color);sampled++;
+      }
+     }else if(!Number.isFinite(bestDiff))noDepth++;
+     else if(bestDiff<=.08)nearMiss++;
+     else if(bestDiff<=.15)midMiss++;
+     else farMiss++;
+    }
+   }
+  }
+  if(meshColorCache.has(key))coloredVertices++;
+  out[i*6]=x;out[i*6+1]=y;out[i*6+2]=z;out[i*6+3]=color[0];out[i*6+4]=color[1];out[i*6+5]=color[2];
+ }
+ if(meshColorCache.size>500000){const keep=new Map();let n=0;for(const entry of meshColorCache){keep.set(...entry);if(++n>=360000)break;}meshColorCache=keep;}
+ const grayFallback=Math.max(0,total-coloredVertices);
+ lastColorDiagnostics={total,canSample,frontFacing,projected,depthCandidates,depthMatched,sampled,cacheHits,grayFallback,noDepth,nearMiss,midMiss,farMiss,meanMatchedError:depthMatched?matchedErrorSum/depthMatched:null};
+ const pct=n=>total?(100*n/total).toFixed(1)+'%':'—';
+ const summary=canSample
+  ? 'Projectie '+projected.toLocaleString('nl-NL')+'/'+total.toLocaleString('nl-NL')+' ('+pct(projected)+') · diepte-match '+depthMatched.toLocaleString('nl-NL')+' ('+pct(depthMatched)+') · nieuw '+sampled.toLocaleString('nl-NL')+' · grijs '+grayFallback.toLocaleString('nl-NL')
+  : 'RGB/diepte ontbreekt in dit workerframe · cache '+cacheHits.toLocaleString('nl-NL')+' · grijs '+grayFallback.toLocaleString('nl-NL');
+ $('cameraStatus').textContent=summary;
+ $('colorDiagnostics').textContent=canSample?(pct(depthMatched)+' match · '+grayFallback.toLocaleString('nl-NL')+' grijs'):'Geen RGB-frame';
+ $('colorOverlayStatus').textContent=canSample?'RGB: '+pct(projected)+' geprojecteerd · '+pct(depthMatched)+' diepte-match · '+grayFallback.toLocaleString('nl-NL')+' grijs':'RGB-uitlijning: geen RGB/diepte';
+ $('quality').textContent='RGB-diagnose · '+summary+' · diepte zonder geldige buur '+noDepth.toLocaleString('nl-NL')+' · afwijking 4–8cm '+nearMiss.toLocaleString('nl-NL')+' · 8–15cm '+midMiss.toLocaleString('nl-NL')+' · >15cm '+farMiss.toLocaleString('nl-NL')+' · gemiddelde matchafwijking '+(lastColorDiagnostics.meanMatchedError===null?'—':(lastColorDiagnostics.meanMatchedError*100).toFixed(1)+' cm');
+ recordPerf('colorize',performance.now()-started);updatePerfOverlay();
+ return out;
 }
 function integrateLiveDepth(view,depth,pixels){
  const started=performance.now();const dw=depth.width,dh=depth.height,z=new Float32Array(dw*dh);let valid=0;
