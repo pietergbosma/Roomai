@@ -279,7 +279,7 @@ mod tests {
 }
 
 #[derive(Clone, Copy, Default)]
-struct OccupancyVoxel { log_odds: f32, hits: u16, misses: u16 }
+struct OccupancyVoxel { log_odds: f32, hits: u16, misses: u16, last_free_frame: u32, last_hit_frame: u32 }
 
 #[wasm_bindgen]
 pub struct OccupancyMap {
@@ -309,7 +309,7 @@ impl OccupancyMap {
            c2w.iter().any(|v| !v.is_finite()) {
             return Err(JsValue::from_str("Ongeldige occupancy-invoer"));
         }
-        let s=self.voxel_size; let mut updates=0u32;
+        let s=self.voxel_size; let mut updates=0u32; let frame_id=self.frames+1;
         for v in (0..h).step_by(stride as usize) {
             for u in (0..w).step_by(stride as usize) {
                 let z=depth[v*w+u];
@@ -326,8 +326,12 @@ impl OccupancyMap {
                     let wz=c2w[8]*x+c2w[9]*y+c2w[10]*t+c2w[11];
                     let key=((wx/s).floor() as i32,(wy/s).floor() as i32,(wz/s).floor() as i32);
                     let cell=self.cells.entry(key).or_default();
-                    cell.log_odds=(cell.log_odds-0.20).max(-2.2);
-                    cell.misses=cell.misses.saturating_add(1); updates+=1;
+                    if cell.last_free_frame != frame_id && cell.last_hit_frame != frame_id {
+                        cell.log_odds=(cell.log_odds-0.20).max(-2.2);
+                        cell.misses=cell.misses.saturating_add(1);
+                        cell.last_free_frame=frame_id;
+                        updates+=1;
+                    }
                     t+=s*0.8/len;
                 }
                 let x=rx*z; let y=ry*z;
@@ -336,8 +340,17 @@ impl OccupancyMap {
                 let wz=c2w[8]*x+c2w[9]*y+c2w[10]*z+c2w[11];
                 let key=((wx/s).floor() as i32,(wy/s).floor() as i32,(wz/s).floor() as i32);
                 let cell=self.cells.entry(key).or_default();
-                cell.log_odds=(cell.log_odds+0.35).min(2.2);
-                cell.hits=cell.hits.saturating_add(1); updates+=1;
+                if cell.last_hit_frame != frame_id {
+                    // A measured surface wins over any free-ray vote for this cell in the same frame.
+                    if cell.last_free_frame == frame_id {
+                        cell.log_odds=(cell.log_odds+0.20).min(2.2);
+                        cell.misses=cell.misses.saturating_sub(1);
+                    }
+                    cell.log_odds=(cell.log_odds+0.35).min(2.2);
+                    cell.hits=cell.hits.saturating_add(1);
+                    cell.last_hit_frame=frame_id;
+                    updates+=1;
+                }
             }
         }
         self.frames+=1;
@@ -366,9 +379,9 @@ mod tsdf_pruning_tests {
         tsdf.voxels.insert((4,0,0), Voxel { tsdf: 0.0, weight: 3.0, observations: 3, last_frame: 3 });
         tsdf.voxels.insert((8,0,0), Voxel { tsdf: 0.0, weight: 3.0, observations: 3, last_frame: 3 });
         let mut occupancy = OccupancyMap { voxel_size: 0.05, cells: HashMap::new(), frames: 6 };
-        occupancy.cells.insert((0,0,0), OccupancyVoxel { log_odds: -1.6, hits: 0, misses: 8 });
-        occupancy.cells.insert((1,0,0), OccupancyVoxel { log_odds: 2.0, hits: 8, misses: 0 });
-        occupancy.cells.insert((3,0,0), OccupancyVoxel { log_odds: -1.6, hits: 2, misses: 8 });
+        occupancy.cells.insert((0,0,0), OccupancyVoxel { log_odds: -1.6, hits: 0, misses: 8, last_free_frame: 8, last_hit_frame: 0 });
+        occupancy.cells.insert((1,0,0), OccupancyVoxel { log_odds: 2.0, hits: 8, misses: 0, last_free_frame: 0, last_hit_frame: 8 });
+        occupancy.cells.insert((3,0,0), OccupancyVoxel { log_odds: -1.6, hits: 2, misses: 8, last_free_frame: 8, last_hit_frame: 2 });
         let removed = tsdf.prune_free_space(&occupancy, 6);
         assert_eq!(removed, 1);
         assert!(!tsdf.voxels.contains_key(&(0,0,0)));
