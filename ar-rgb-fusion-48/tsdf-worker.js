@@ -9,7 +9,7 @@ function colorizeMesh(xyz,rgb,width,height,K,c2w,depth,depthWidth,depthHeight){
  const r10=c2w?.[4]??0,r11=c2w?.[5]??1,r12=c2w?.[6]??0;
  const r20=c2w?.[8]??0,r21=c2w?.[9]??0,r22=c2w?.[10]??1;
  const tx=c2w?.[3]??0,ty=c2w?.[7]??0,tz=c2w?.[11]??0;
- let projected=0,depthMatched=0,sampled=0,cacheHits=0,noDepth=0,nearMiss=0,midMiss=0,farMiss=0,matchedErrorSum=0;
+ let projected=0,depthMatched=0,sampled=0,cacheHits=0,coloredVertices=0,noDepth=0,nearMiss=0,midMiss=0,farMiss=0,matchedErrorSum=0;
  for(let i=0;i<total;i++){
   const x=xyz[i*3],y=xyz[i*3+1],z=xyz[i*3+2],key=Math.round(x/.02)+','+Math.round(y/.02)+','+Math.round(z/.02);
   let color=meshColorCache.get(key)||[.58,.60,.62];
@@ -44,10 +44,11 @@ function colorizeMesh(xyz,rgb,width,height,K,c2w,depth,depthWidth,depthHeight){
     }
    }
   }
+  if(meshColorCache.has(key))coloredVertices++;
   out[i*6]=x;out[i*6+1]=y;out[i*6+2]=z;out[i*6+3]=color[0];out[i*6+4]=color[1];out[i*6+5]=color[2];
  }
  if(meshColorCache.size>500000){const keep=new Map();let n=0;for(const entry of meshColorCache){keep.set(...entry);if(++n>=360000)break;}meshColorCache.clear();for(const entry of keep)meshColorCache.set(...entry);}
- return {vertices:out,ms:performance.now()-started,stats:{total,projected,depthMatched,sampled,cacheHits,grayFallback:Math.max(0,total-meshColorCache.size),noDepth,nearMiss,midMiss,farMiss,meanMatchedError:depthMatched?matchedErrorSum/depthMatched:null,canSample}};
+ return {vertices:out,ms:performance.now()-started,stats:{total,projected,depthMatched,sampled,cacheHits,grayFallback:Math.max(0,total-coloredVertices),noDepth,nearMiss,midMiss,farMiss,meanMatchedError:depthMatched?matchedErrorSum/depthMatched:null,canSample}};
 }
 
 const BLOCK_SIZE=.32,TOTAL_TRIANGLE_LIMIT=720000,OCCUPANCY_STRIDE=6;
