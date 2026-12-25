@@ -53,6 +53,7 @@ function colorizeMesh(xyz,rgb,width,height,K,c2w,depth,depthWidth,depthHeight){
 
 const BLOCK_SIZE=.32,TOTAL_TRIANGLE_LIMIT=720000,MAX_EXTRACTED_TRIANGLES=240000,STALE_COMPLETE_PASSES=3,OCCUPANCY_STRIDE=6;
 let meshBlocks=new Map(),triangleTotal=0,availableTriangles=0;
+let lastFreeSpaceDiagnostics={freeSpaceChecked:0,freeSpaceProtected:0,freeVertexEvidence:0,freeSpaceAllThree:0,freeSpaceRemoved:0,pruneFrame:0};
 async function ensure(){if(volume&&occupancy)return;await init();if(!volume)volume=new TsdfVolume(VOXEL,TRUNC);if(!occupancy)occupancy=new OccupancyMap(.02);}
 function triangleInfo(a,b,c){
  const cx=(a[0]+b[0]+c[0])/3,cy=(a[1]+b[1]+c[1])/3,cz=(a[2]+b[2]+c[2])/3;
@@ -153,7 +154,7 @@ function mergeIntoBlocks(mesh,m,depth,occupancy,checkFreeSpace){
 }
 self.onmessage=async e=>{const m=e.data||{};try{
  if(m.type==='init'){await ensure();self.postMessage({type:'ready'});return;}
- if(m.type==='clear'){await ensure();volume.clear();occupancy.clear();frames=0;meshBlocks.clear();triangleTotal=0;availableTriangles=0;meshColorCache.clear();self.postMessage({type:'cleared'});return;}
+ if(m.type==='clear'){await ensure();volume.clear();occupancy.clear();frames=0;meshBlocks.clear();triangleTotal=0;availableTriangles=0;meshColorCache.clear();lastFreeSpaceDiagnostics={freeSpaceChecked:0,freeSpaceProtected:0,freeVertexEvidence:0,freeSpaceAllThree:0,freeSpaceRemoved:0,pruneFrame:0};self.postMessage({type:'cleared'});return;}
  if(m.type!=='integrate')return;
  await ensure();if(busy)return;busy=true;
  const depth=new Float32Array(m.depth),pose=Float32Array.from(m.c2w);
@@ -161,15 +162,17 @@ self.onmessage=async e=>{const m=e.data||{};try{
  const occupancyUpdates=occupancy.integrate_depth_frame(depth,m.width,m.height,m.fx,m.fy,m.cx,m.cy,pose,OCCUPANCY_STRIDE);
  const occupancyStats=occupancy.stats();
  frames++;
- const prunedVoxels=frames%10===0?volume.prune_free_space(occupancy,6):0;
+ const prunePass=frames%10===0;
+ const prunedVoxels=prunePass?volume.prune_free_space(occupancy,6):0;
  if(frames===1||frames%10===0)availableTriangles=volume.surface_mesh_available_triangles();
  const extracted=volume.surface_mesh_spatial(MAX_EXTRACTED_TRIANGLES);
- const merged=mergeIntoBlocks(extracted,m,depth,occupancy,frames%10===0);
+ const merged=mergeIntoBlocks(extracted,m,depth,occupancy,prunePass);
+ if(prunePass)lastFreeSpaceDiagnostics={freeSpaceChecked:merged.freeSpaceChecked,freeSpaceProtected:merged.freeSpaceProtected,freeVertexEvidence:merged.freeVertexEvidence,freeSpaceAllThree:merged.freeSpaceAllThree,freeSpaceRemoved:merged.freeSpaceRemoved,pruneFrame:frames};
  const {coloredBlocks,transfer}=merged;
  const changedTriangles=coloredBlocks.reduce((sum,b)=>sum+(b.fullData?b.usedTriangles:b.ranges.reduce((n,r)=>n+r.triangles,0)),0);
  self.postMessage({type:'integrated',frames,updates,voxels:volume.voxel_count(),prunedVoxels,
   coloredBlocks,colorizeMs:merged.colorizeMs,colorStats:merged.colorStats,triangles:triangleTotal,extractedTriangles:extracted.length/9,
-  added:merged.added,updated:merged.geometryUpdated,refreshed:merged.refreshed,removed:merged.removed,freeSpaceRemoved:merged.freeSpaceRemoved,freeSpaceChecked:merged.freeSpaceChecked,freeSpaceProtected:merged.freeSpaceProtected,freeVertexEvidence:merged.freeVertexEvidence,freeSpaceAllThree:merged.freeSpaceAllThree,completeExtraction:merged.completeExtraction,processedTriangles:merged.processed,blocks:merged.blocks,changedBlocks:coloredBlocks.length,changedTriangles,transferredBytes:merged.transferredBytes,
+  added:merged.added,updated:merged.geometryUpdated,refreshed:merged.refreshed,removed:merged.removed,freeSpaceRemoved:lastFreeSpaceDiagnostics.freeSpaceRemoved,freeSpaceChecked:lastFreeSpaceDiagnostics.freeSpaceChecked,freeSpaceProtected:lastFreeSpaceDiagnostics.freeSpaceProtected,freeVertexEvidence:lastFreeSpaceDiagnostics.freeVertexEvidence,freeSpaceAllThree:lastFreeSpaceDiagnostics.freeSpaceAllThree,freeSpacePruneFrame:lastFreeSpaceDiagnostics.pruneFrame,completeExtraction:merged.completeExtraction,processedTriangles:merged.processed,blocks:merged.blocks,changedBlocks:coloredBlocks.length,changedTriangles,transferredBytes:merged.transferredBytes,
   skippedCapacity:merged.skippedCapacity,cacheFull:merged.cacheFull,availableTriangles,occupancyUpdates,occupancyStats},transfer);
  busy=false;
  }catch(err){busy=false;self.postMessage({type:'error',message:err?.message||String(err)});}};
