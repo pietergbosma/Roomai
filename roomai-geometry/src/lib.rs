@@ -388,8 +388,8 @@ mod tsdf_pruning_tests {
         tsdf.voxels.insert((8,0,0), Voxel { tsdf: 0.0, weight: 3.0, observations: 3, last_frame: 3 });
         let mut occupancy = OccupancyMap { voxel_size: 0.02, cells: HashMap::new(), frames: 6 };
         occupancy.cells.insert((0,0,0), OccupancyVoxel { log_odds: -1.6, hits: 0, misses: 8, last_free_frame: 8, last_hit_frame: 0 });
-        occupancy.cells.insert((1,0,0), OccupancyVoxel { log_odds: 2.0, hits: 8, misses: 0, last_free_frame: 0, last_hit_frame: 8 });
-        occupancy.cells.insert((3,0,0), OccupancyVoxel { log_odds: -1.6, hits: 2, misses: 8, last_free_frame: 8, last_hit_frame: 2 });
+        occupancy.cells.insert((4,0,0), OccupancyVoxel { log_odds: 2.0, hits: 8, misses: 0, last_free_frame: 0, last_hit_frame: 8 });
+        occupancy.cells.insert((8,0,0), OccupancyVoxel { log_odds: -1.6, hits: 2, misses: 8, last_free_frame: 8, last_hit_frame: 2 });
         let removed = tsdf.prune_free_space(&occupancy, 6);
         assert_eq!(removed, 1);
         assert!(!tsdf.voxels.contains_key(&(0,0,0)));
