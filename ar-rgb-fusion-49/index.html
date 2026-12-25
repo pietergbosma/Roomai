@@ -25,7 +25,7 @@ window.addEventListener('error',e=>{const el=$('status');if(el){el.textContent='
 window.addEventListener('unhandledrejection',e=>{const el=$('status');if(el){el.textContent='Onverwachte fout: '+(e.reason?.message||String(e.reason));el.className='status error';}});
 let session=null,space=null,gl=null,layer=null,program=null,buffer=null,bgProgram=null,bgBuffer=null,posLoc=null,colorLoc=null,sizeLoc=null,viewLoc=null,projectionLoc=null,viewportHeightLoc=null,worldPointSizeLoc=null,alphaLoc=null;
 let tsdfWorker=null,tsdfWorkerReady=false,tsdfWorkerBusy=false,tsdfPendingFrames=[],tsdfQueuedFrames=0,tsdfDroppedInvalid=0,tsdfDroppedQueue=0,tsdfSurfaceBuffer=null,tsdfSurfaceCount=0,meshColorCache=new Map();let lastColorDiagnostics=null;
-const mainPerf={readback:0,depthCopy:0,colorize:0,workerColorize:0,upload:0,capturePrep:0,frame:0};let meshUpdateStats={changedBlocks:0,changedTriangles:0,transferredBytes:0,uploadedBytes:0,added:0,updated:0,refreshed:0,removed:0,freeSpaceRemoved:0,prunedVoxels:0,completeExtraction:false};let perfFrameCounter=0,scanStartedAt=0;
+const mainPerf={readback:0,depthCopy:0,colorize:0,workerColorize:0,upload:0,capturePrep:0,frame:0};let meshUpdateStats={changedBlocks:0,changedTriangles:0,transferredBytes:0,uploadedBytes:0,added:0,updated:0,refreshed:0,removed:0,freeSpaceRemoved:0,freeSpaceChecked:0,freeSpaceProtected:0,freeVertexEvidence:0,freeSpaceAllThree:0,uploadCalls:0,prunedVoxels:0,completeExtraction:false};let perfFrameCounter=0,scanStartedAt=0;
 function recordPerf(key,ms){mainPerf[key]=mainPerf[key]===0?ms:mainPerf[key]*.8+ms*.2;}
 function updatePerfOverlay(){const el=$('perfOverlayStatus');if(!el)return;el.textContent='Hoofdthread · camera '+mainPerf.readback.toFixed(1)+' ms · diepte '+mainPerf.depthCopy.toFixed(1)+' ms · workerkleur '+mainPerf.workerColorize.toFixed(1)+' ms (worker) · upload '+mainPerf.upload.toFixed(1)+' ms · opname '+mainPerf.capturePrep.toFixed(1)+' ms · frame '+mainPerf.frame.toFixed(1)+' ms';}let fusionWorker=null,fusionWorkerBusy=false,fusionWorkerReady=false,meshBuffer=null,meshGpuBlocks=new Map(),meshCount=0,meshProgram=null,meshPosLoc=null,meshColorLoc=null,meshAlphaLoc=null;
 let xrBinding=null,copyProgram=null,copyBuffer=null,copyPosLoc=null,copyUvLoc=null,copySamplerLoc=null,copyTexture=null,copyFbo=null;
@@ -61,6 +61,7 @@ function makePerfReport(){
   'workerColorize: '+mainPerf.workerColorize.toFixed(2),
   '',
   'Meshmutaties laatste update: '+(meshUpdateStats.added||0)+' nieuw · '+(meshUpdateStats.updated||0)+' geometrisch bijgewerkt · '+(meshUpdateStats.refreshed||0)+' kleurverversingen · '+(meshUpdateStats.removed||0)+' verouderd verwijderd ('+(meshUpdateStats.freeSpaceRemoved||0)+' door vrije ruimte)',
+  'Vrijeruimtecontrole: '+(meshUpdateStats.freeSpaceChecked||0)+' driehoeken gecontroleerd · '+(meshUpdateStats.freeSpaceProtected||0)+' actueel beschermd · '+(meshUpdateStats.freeVertexEvidence||0)+' vrije hoekpunten · '+(meshUpdateStats.freeSpaceAllThree||0)+' met 3 vrije hoekpunten',
   'TSDF-voxels verwijderd op vrije-ruimtebewijs: '+(meshUpdateStats.prunedVoxels||0),
   'TSDF-extractie volledig: '+(meshUpdateStats.completeExtraction?'ja':'nee, extractielimiet bereikt'),
   '',
@@ -117,8 +118,8 @@ function ensureTsdfWorker(){
    $('meshCounter').textContent='Mesh-cache: '+meshCount.toLocaleString('nl-NL')+' / 720.000';
    if(m.coloredBlocks&&gl){
     recordPerf('workerColorize',m.colorizeMs||0);
-    meshUpdateStats={changedBlocks:m.changedBlocks||m.coloredBlocks.length,changedTriangles:m.changedTriangles||0,transferredBytes:m.transferredBytes||0,uploadedBytes:0,added:m.added||0,updated:m.updated||0,refreshed:m.refreshed||0,removed:m.removed||0,freeSpaceRemoved:m.freeSpaceRemoved||0,prunedVoxels:m.prunedVoxels||0,completeExtraction:!!m.completeExtraction};
-    const uploadStarted=performance.now();
+    meshUpdateStats={changedBlocks:m.changedBlocks||m.coloredBlocks.length,changedTriangles:m.changedTriangles||0,transferredBytes:m.transferredBytes||0,uploadedBytes:0,added:m.added||0,updated:m.updated||0,refreshed:m.refreshed||0,removed:m.removed||0,freeSpaceRemoved:m.freeSpaceRemoved||0,freeSpaceChecked:m.freeSpaceChecked||0,freeSpaceProtected:m.freeSpaceProtected||0,freeVertexEvidence:m.freeVertexEvidence||0,freeSpaceAllThree:m.freeSpaceAllThree||0,uploadCalls:0,prunedVoxels:m.prunedVoxels||0,completeExtraction:!!m.completeExtraction};
+    const uploadStarted=performance.now();let uploadCalls=0;
     for(const block of m.coloredBlocks){
      let gpu=meshGpuBlocks.get(block.id);
      if(!gpu){gpu={buffer:gl.createBuffer(),triangles:0,capacityTriangles:0};meshGpuBlocks.set(block.id,gpu);}
@@ -126,18 +127,18 @@ function ensureTsdfWorker(){
      if(block.fullData){
       gl.bufferData(gl.ARRAY_BUFFER,block.capacityTriangles*18*4,gl.DYNAMIC_DRAW);
       const full=new Float32Array(block.fullData);
-      if(full.length){gl.bufferSubData(gl.ARRAY_BUFFER,0,full);meshUpdateStats.uploadedBytes+=full.byteLength;}
+      if(full.length){gl.bufferSubData(gl.ARRAY_BUFFER,0,full);uploadCalls++;meshUpdateStats.uploadedBytes+=full.byteLength;}
       gpu.capacityTriangles=block.capacityTriangles;
      }else{
       for(const range of block.ranges||[]){
        const patch=new Float32Array(range.data);
-       gl.bufferSubData(gl.ARRAY_BUFFER,range.startSlot*18*4,patch);
+       gl.bufferSubData(gl.ARRAY_BUFFER,range.startSlot*18*4,patch);uploadCalls++;
        meshUpdateStats.uploadedBytes+=patch.byteLength;
       }
      }
      gpu.triangles=block.usedTriangles;
     }
-    recordPerf('upload',performance.now()-uploadStarted);updatePerfOverlay();
+    meshUpdateStats.uploadCalls=uploadCalls;recordPerf('upload',performance.now()-uploadStarted);updatePerfOverlay();
     if(m.colorStats){
      const s=m.colorStats,pct=n=>s.total?(100*n/s.total).toFixed(1)+'%':'—';
      const summary='Projectie '+s.projected.toLocaleString('nl-NL')+'/'+s.total.toLocaleString('nl-NL')+' ('+pct(s.projected)+') · diepte-match '+s.depthMatched.toLocaleString('nl-NL')+' ('+pct(s.depthMatched)+') · nieuw '+s.sampled.toLocaleString('nl-NL')+' · grijs '+s.grayFallback.toLocaleString('nl-NL');

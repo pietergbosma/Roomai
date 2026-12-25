@@ -111,15 +111,16 @@ function mergeIntoBlocks(mesh,m,depth,occupancy,checkFreeSpace){
  }
  // A capped TSDF extraction cannot prove absence. Independently remove only old
  // render triangles whose three vertices all have repeated free-space evidence.
- let freeSpaceRemoved=0;
+ let freeSpaceRemoved=0,freeSpaceChecked=0,freeSpaceProtected=0,freeVertexEvidence=0,freeSpaceAllThree=0;
  if(checkFreeSpace){
   for(const [id,block] of meshBlocks){
    for(const [key,record] of block.triangles){
-    if(record.lastSeenFrame===frames)continue;
+    freeSpaceChecked++;
+    if(record.lastSeenFrame===frames){freeSpaceProtected++;continue;}
     const t=record.triangle;
-    if(occupancy.is_confirmed_free(t[0],t[1],t[2],6)&&
-       occupancy.is_confirmed_free(t[3],t[4],t[5],6)&&
-       occupancy.is_confirmed_free(t[6],t[7],t[8],6)){
+    const f0=occupancy.is_confirmed_free(t[0],t[1],t[2],6),f1=occupancy.is_confirmed_free(t[3],t[4],t[5],6),f2=occupancy.is_confirmed_free(t[6],t[7],t[8],6);
+    freeVertexEvidence+=(f0?1:0)+(f1?1:0)+(f2?1:0);
+    if(f0&&f1&&f2){freeSpaceAllThree++;
      block.triangles.delete(key);block.freeSlots.push(record.slot);triangleTotal--;removed++;freeSpaceRemoved++;
      if(!pending.has(id))pending.set(id,new Map());
      pending.get(id).set(record.slot,new Float32Array(18));
@@ -148,7 +149,7 @@ function mergeIntoBlocks(mesh,m,depth,occupancy,checkFreeSpace){
  }
  const colorStats={...aggregate,meanMatchedError:aggregate.depthMatched?aggregate.matchedErrorSum/aggregate.depthMatched:null};
  const transferredBytes=transfer.reduce((n,b)=>n+b.byteLength,0);
- return {coloredBlocks,transfer,added,geometryUpdated,refreshed,removed,freeSpaceRemoved,completeExtraction,processed,blocks:meshBlocks.size,skippedCapacity,cacheFull:triangleTotal>=TOTAL_TRIANGLE_LIMIT,colorizeMs,colorStats,transferredBytes};
+ return {coloredBlocks,transfer,added,geometryUpdated,refreshed,removed,freeSpaceRemoved,freeSpaceChecked,freeSpaceProtected,freeVertexEvidence,freeSpaceAllThree,completeExtraction,processed,blocks:meshBlocks.size,skippedCapacity,cacheFull:triangleTotal>=TOTAL_TRIANGLE_LIMIT,colorizeMs,colorStats,transferredBytes};
 }
 self.onmessage=async e=>{const m=e.data||{};try{
  if(m.type==='init'){await ensure();self.postMessage({type:'ready'});return;}
@@ -168,7 +169,7 @@ self.onmessage=async e=>{const m=e.data||{};try{
  const changedTriangles=coloredBlocks.reduce((sum,b)=>sum+(b.fullData?b.usedTriangles:b.ranges.reduce((n,r)=>n+r.triangles,0)),0);
  self.postMessage({type:'integrated',frames,updates,voxels:volume.voxel_count(),prunedVoxels,
   coloredBlocks,colorizeMs:merged.colorizeMs,colorStats:merged.colorStats,triangles:triangleTotal,extractedTriangles:extracted.length/9,
-  added:merged.added,updated:merged.geometryUpdated,refreshed:merged.refreshed,removed:merged.removed,freeSpaceRemoved:merged.freeSpaceRemoved,completeExtraction:merged.completeExtraction,processedTriangles:merged.processed,blocks:merged.blocks,changedBlocks:coloredBlocks.length,changedTriangles,transferredBytes:merged.transferredBytes,
+  added:merged.added,updated:merged.geometryUpdated,refreshed:merged.refreshed,removed:merged.removed,freeSpaceRemoved:merged.freeSpaceRemoved,freeSpaceChecked:merged.freeSpaceChecked,freeSpaceProtected:merged.freeSpaceProtected,freeVertexEvidence:merged.freeVertexEvidence,freeSpaceAllThree:merged.freeSpaceAllThree,completeExtraction:merged.completeExtraction,processedTriangles:merged.processed,blocks:merged.blocks,changedBlocks:coloredBlocks.length,changedTriangles,transferredBytes:merged.transferredBytes,
   skippedCapacity:merged.skippedCapacity,cacheFull:merged.cacheFull,availableTriangles,occupancyUpdates,occupancyStats},transfer);
  busy=false;
  }catch(err){busy=false;self.postMessage({type:'error',message:err?.message||String(err)});}};
