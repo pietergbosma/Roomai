@@ -204,6 +204,26 @@ impl TsdfVolume {
         total
     }
 
+    // Remove TSDF voxels only where repeated occupancy rays provide strong free-space evidence.
+    // Occupancy uses a coarser grid; test each TSDF voxel center against that grid.
+    pub fn prune_free_space(&mut self, occupancy: &OccupancyMap, min_misses: u16) -> u32 {
+        if min_misses == 0 { return 0; }
+        let occ_size = occupancy.voxel_size;
+        let tsdf_size = self.voxel_size;
+        let before = self.voxels.len();
+        self.voxels.retain(|&(x,y,z), _| {
+            let wx = (x as f32 + 0.5) * tsdf_size;
+            let wy = (y as f32 + 0.5) * tsdf_size;
+            let wz = (z as f32 + 0.5) * tsdf_size;
+            let key = ((wx/occ_size).floor() as i32, (wy/occ_size).floor() as i32, (wz/occ_size).floor() as i32);
+            match occupancy.cells.get(&key) {
+                Some(cell) => !(cell.log_odds <= -1.40 && cell.misses >= min_misses && cell.misses >= cell.hits.saturating_mul(3).saturating_add(min_misses)),
+                None => true,
+            }
+        });
+        (before - self.voxels.len()) as u32
+    }
+
     pub fn voxel_count(&self) -> usize { self.voxels.len() }
     pub fn frame_count(&self) -> u32 { self.frames }
     pub fn clear(&mut self) { self.voxels.clear(); self.frames = 0; }
@@ -335,6 +355,28 @@ impl OccupancyMap {
     }
     pub fn clear(&mut self) { self.cells.clear(); self.frames=0; }
 }
+
+#[cfg(test)]
+mod tsdf_pruning_tests {
+    use super::*;
+    #[test]
+    fn prunes_only_repeatedly_observed_free_space() {
+        let mut tsdf = TsdfVolume { voxel_size: 0.02, truncation: 0.06, voxels: HashMap::new(), frames: 0 };
+        tsdf.voxels.insert((0,0,0), Voxel { tsdf: 0.0, weight: 3.0, observations: 3, last_frame: 3 });
+        tsdf.voxels.insert((4,0,0), Voxel { tsdf: 0.0, weight: 3.0, observations: 3, last_frame: 3 });
+        tsdf.voxels.insert((8,0,0), Voxel { tsdf: 0.0, weight: 3.0, observations: 3, last_frame: 3 });
+        let mut occupancy = OccupancyMap { voxel_size: 0.05, cells: HashMap::new(), frames: 6 };
+        occupancy.cells.insert((0,0,0), OccupancyVoxel { log_odds: -1.6, hits: 0, misses: 8 });
+        occupancy.cells.insert((1,0,0), OccupancyVoxel { log_odds: 2.0, hits: 8, misses: 0 });
+        occupancy.cells.insert((3,0,0), OccupancyVoxel { log_odds: -1.6, hits: 2, misses: 8 });
+        let removed = tsdf.prune_free_space(&occupancy, 6);
+        assert_eq!(removed, 1);
+        assert!(!tsdf.voxels.contains_key(&(0,0,0)));
+        assert!(tsdf.voxels.contains_key(&(4,0,0)), "occupied cells must be preserved");
+        assert!(tsdf.voxels.contains_key(&(8,0,0)), "mixed evidence must be preserved");
+    }
+}
+
 
 #[cfg(test)]
 mod occupancy_tests {
