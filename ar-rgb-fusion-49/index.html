@@ -25,7 +25,7 @@ window.addEventListener('error',e=>{const el=$('status');if(el){el.textContent='
 window.addEventListener('unhandledrejection',e=>{const el=$('status');if(el){el.textContent='Onverwachte fout: '+(e.reason?.message||String(e.reason));el.className='status error';}});
 let session=null,space=null,gl=null,layer=null,program=null,buffer=null,bgProgram=null,bgBuffer=null,posLoc=null,colorLoc=null,sizeLoc=null,viewLoc=null,projectionLoc=null,viewportHeightLoc=null,worldPointSizeLoc=null,alphaLoc=null;
 let tsdfWorker=null,tsdfWorkerReady=false,tsdfWorkerBusy=false,tsdfPendingFrames=[],tsdfQueuedFrames=0,tsdfDroppedInvalid=0,tsdfDroppedQueue=0,tsdfSurfaceBuffer=null,tsdfSurfaceCount=0,meshColorCache=new Map();let lastColorDiagnostics=null;
-const mainPerf={readback:0,depthCopy:0,colorize:0,workerColorize:0,upload:0,capturePrep:0,frame:0};let meshUpdateStats={changedBlocks:0,changedTriangles:0,transferredBytes:0,uploadedBytes:0,added:0,updated:0,refreshed:0,removed:0,prunedVoxels:0,completeExtraction:false};let perfFrameCounter=0,scanStartedAt=0;
+const mainPerf={readback:0,depthCopy:0,colorize:0,workerColorize:0,upload:0,capturePrep:0,frame:0};let meshUpdateStats={changedBlocks:0,changedTriangles:0,transferredBytes:0,uploadedBytes:0,added:0,updated:0,refreshed:0,removed:0,freeSpaceRemoved:0,prunedVoxels:0,completeExtraction:false};let perfFrameCounter=0,scanStartedAt=0;
 function recordPerf(key,ms){mainPerf[key]=mainPerf[key]===0?ms:mainPerf[key]*.8+ms*.2;}
 function updatePerfOverlay(){const el=$('perfOverlayStatus');if(!el)return;el.textContent='Hoofdthread · camera '+mainPerf.readback.toFixed(1)+' ms · diepte '+mainPerf.depthCopy.toFixed(1)+' ms · workerkleur '+mainPerf.workerColorize.toFixed(1)+' ms (worker) · upload '+mainPerf.upload.toFixed(1)+' ms · opname '+mainPerf.capturePrep.toFixed(1)+' ms · frame '+mainPerf.frame.toFixed(1)+' ms';}let fusionWorker=null,fusionWorkerBusy=false,fusionWorkerReady=false,meshBuffer=null,meshGpuBlocks=new Map(),meshCount=0,meshProgram=null,meshPosLoc=null,meshColorLoc=null,meshAlphaLoc=null;
 let xrBinding=null,copyProgram=null,copyBuffer=null,copyPosLoc=null,copyUvLoc=null,copySamplerLoc=null,copyTexture=null,copyFbo=null;
@@ -60,11 +60,11 @@ function makePerfReport(){
   'GEMIDDELDE WORKER-TIJDEN (ms)',
   'workerColorize: '+mainPerf.workerColorize.toFixed(2),
   '',
-  'Meshmutaties laatste update: '+(meshUpdateStats.added||0)+' nieuw · '+(meshUpdateStats.updated||0)+' geometrisch bijgewerkt · '+(meshUpdateStats.refreshed||0)+' kleurverversingen · '+(meshUpdateStats.removed||0)+' verouderd verwijderd',
+  'Meshmutaties laatste update: '+(meshUpdateStats.added||0)+' nieuw · '+(meshUpdateStats.updated||0)+' geometrisch bijgewerkt · '+(meshUpdateStats.refreshed||0)+' kleurverversingen · '+(meshUpdateStats.removed||0)+' verouderd verwijderd ('+(meshUpdateStats.freeSpaceRemoved||0)+' door vrije ruimte)',
   'TSDF-voxels verwijderd op vrije-ruimtebewijs: '+(meshUpdateStats.prunedVoxels||0),
   'TSDF-extractie volledig: '+(meshUpdateStats.completeExtraction?'ja':'nee, extractielimiet bereikt'),
   '',
-  'Betekenis: mesh-updatecijfers horen bij de laatste ontvangen update. TSDF-voxels worden elke 10 diepteframes alleen verwijderd bij sterk, herhaald vrijeruimtebewijs in de 2 cm occupancy-map (minimaal 6 missers en minimaal 3x zoveel missers als hits). Renderdriehoeken die ontbreken worden daarnaast pas na drie volledige TSDF-extracties verwijderd; bij de 240.000-driehoekengrens is de extractie niet volledig. Meshdata overgedragen is worker→hoofdthread; GPU-upload is de data voor WebGL. workerColorize=CPU kleurtoewijzing in Web Worker; upload=WebGL upload op hoofdthread; frame=totaal gemeten AR-frame callback.'
+  'Betekenis: mesh-updatecijfers horen bij de laatste ontvangen update. TSDF-voxels worden elke 10 diepteframes alleen verwijderd bij sterk, herhaald vrijeruimtebewijs in de 2 cm occupancy-map (minimaal 6 missers en minimaal 3x zoveel missers als hits). Renderdriehoeken kunnen ook worden verwijderd als alle drie hoekpunten afzonderlijk sterk vrijeruimtebewijs hebben; driehoekpunten die in het huidige diepteframe opnieuw zijn waargenomen, worden beschermd. Meshdata overgedragen is worker→hoofdthread; GPU-upload is de data voor WebGL. workerColorize=CPU kleurtoewijzing in Web Worker; upload=WebGL upload op hoofdthread; frame=totaal gemeten AR-frame callback.'
  ];
  return lines.join('\n');
 }
@@ -103,7 +103,7 @@ function queueFusionFrame(view,depth,pixels){
 }
 function ensureTsdfWorker(){
  if(tsdfWorker)return tsdfWorker;
- tsdfWorker=new Worker('./tsdf-worker.js?v=49-occupancy-prune-1',{type:'module'});
+ tsdfWorker=new Worker('./tsdf-worker.js?v=49-render-free-prune-1',{type:'module'});
  tsdfWorker.onmessage=e=>{
   const m=e.data||{};
   if(m.type==='ready'){
@@ -117,7 +117,7 @@ function ensureTsdfWorker(){
    $('meshCounter').textContent='Mesh-cache: '+meshCount.toLocaleString('nl-NL')+' / 720.000';
    if(m.coloredBlocks&&gl){
     recordPerf('workerColorize',m.colorizeMs||0);
-    meshUpdateStats={changedBlocks:m.changedBlocks||m.coloredBlocks.length,changedTriangles:m.changedTriangles||0,transferredBytes:m.transferredBytes||0,uploadedBytes:0,added:m.added||0,updated:m.updated||0,refreshed:m.refreshed||0,removed:m.removed||0,prunedVoxels:m.prunedVoxels||0,completeExtraction:!!m.completeExtraction};
+    meshUpdateStats={changedBlocks:m.changedBlocks||m.coloredBlocks.length,changedTriangles:m.changedTriangles||0,transferredBytes:m.transferredBytes||0,uploadedBytes:0,added:m.added||0,updated:m.updated||0,refreshed:m.refreshed||0,removed:m.removed||0,freeSpaceRemoved:m.freeSpaceRemoved||0,prunedVoxels:m.prunedVoxels||0,completeExtraction:!!m.completeExtraction};
     const uploadStarted=performance.now();
     for(const block of m.coloredBlocks){
      let gpu=meshGpuBlocks.get(block.id);
