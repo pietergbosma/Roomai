@@ -151,6 +151,7 @@ function ensureTsdfWorker(){
   }
   else if(m.type==='cleared'){
    tsdfIntegratedFrames=0;tsdfWorkerBusy=false;tsdfPendingFrames=[];tsdfQueuedFrames=0;tsdfDroppedQueue=0;meshCount=0;meshColorCache.clear();
+   for(const gpu of meshGpuBlocks.values())gl?.deleteBuffer(gpu.buffer);meshGpuBlocks.clear();
    $('points').textContent='0';$('meshCounter').textContent='Mesh-cache: 0 / 720.000';$('meshStatus').textContent='Worker: gewist · wachtrij 0/8';
    $('toggle').disabled=true;$('clear').disabled=true;$('tsdfStatus').textContent='Engine gereed · 0 frames';$('occupancyStatus').textContent='0 cellen · 0 frames';
   }
