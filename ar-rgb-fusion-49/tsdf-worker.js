@@ -143,11 +143,12 @@ self.onmessage=async e=>{const m=e.data||{};try{
  const occupancyStats=occupancy.stats();
  frames++;
  if(frames===1||frames%10===0)availableTriangles=volume.surface_mesh_available_triangles();
+ const prunedVoxels=frames%10===0?volume.prune_free_space(occupancy,6):0;
  const extracted=volume.surface_mesh_spatial(MAX_EXTRACTED_TRIANGLES);
  const merged=mergeIntoBlocks(extracted,m,depth);
  const {coloredBlocks,transfer}=merged;
  const changedTriangles=coloredBlocks.reduce((sum,b)=>sum+(b.fullData?b.usedTriangles:b.ranges.reduce((n,r)=>n+r.triangles,0)),0);
- self.postMessage({type:'integrated',frames,updates,voxels:volume.voxel_count(),
+ self.postMessage({type:'integrated',frames,updates,voxels:volume.voxel_count(),prunedVoxels,
   coloredBlocks,colorizeMs:merged.colorizeMs,colorStats:merged.colorStats,triangles:triangleTotal,extractedTriangles:extracted.length/9,
   added:merged.added,updated:merged.geometryUpdated,refreshed:merged.refreshed,removed:merged.removed,completeExtraction:merged.completeExtraction,processedTriangles:merged.processed,blocks:merged.blocks,changedBlocks:coloredBlocks.length,changedTriangles,transferredBytes:merged.transferredBytes,
   skippedCapacity:merged.skippedCapacity,cacheFull:merged.cacheFull,availableTriangles,occupancyUpdates,occupancyStats},transfer);
