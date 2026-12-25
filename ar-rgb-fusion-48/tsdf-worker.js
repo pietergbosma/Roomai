@@ -63,19 +63,60 @@ function triangleInfo(a,b,c){
  const key=Math.round(cx/.02)+','+Math.round(cy/.02)+','+Math.round(cz/.02)+':'+Math.round(nx*3)+','+Math.round(ny*3)+','+Math.round(nz*3);
  return {block,key,triangle:[...a,...b,...c]};
 }
-function mergeIntoBlocks(mesh){
- let added=0,updated=0,skippedCapacity=0;const changed=new Set();
+function hashKey(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return h>>>0;}
+function mergeIntoBlocks(mesh,m,depth){
+ let added=0,geometryUpdated=0,refreshed=0,skippedCapacity=0,processed=0;
+ const pending=new Map(),aggregate={total:0,projected:0,depthMatched:0,sampled:0,cacheHits:0,grayFallback:0,noDepth:0,nearMiss:0,midMiss:0,farMiss:0,matchedErrorSum:0};
+ let colorizeMs=0;
+ const rgb=m.rgb?new Uint8Array(m.rgb):null;
  for(let i=0;i+8<mesh.length;i+=9){
+  processed++;
   const info=triangleInfo([mesh[i],mesh[i+1],mesh[i+2]],[mesh[i+3],mesh[i+4],mesh[i+5]],[mesh[i+6],mesh[i+7],mesh[i+8]]);
   let block=meshBlocks.get(info.block);
-  if(!block){if(triangleTotal>=TOTAL_TRIANGLE_LIMIT){skippedCapacity++;continue;}block=new Map();meshBlocks.set(info.block,block);}
-  if(block.has(info.key)){block.set(info.key,info.triangle);updated++;changed.add(info.block);}
-  else if(triangleTotal<TOTAL_TRIANGLE_LIMIT){block.set(info.key,info.triangle);triangleTotal++;added++;changed.add(info.block);}
-  else skippedCapacity++;
+  if(!block){
+   if(triangleTotal>=TOTAL_TRIANGLE_LIMIT){skippedCapacity++;continue;}
+   block={triangles:new Map(),nextSlot:0,capacity:64,fullUpload:true};meshBlocks.set(info.block,block);
+  }
+  let record=block.triangles.get(info.key),isNew=!record,geometryChanged=false,refresh=false;
+  if(isNew){
+   if(triangleTotal>=TOTAL_TRIANGLE_LIMIT){skippedCapacity++;continue;}
+   if(block.nextSlot>=block.capacity){block.capacity*=2;block.fullUpload=true;}
+   record={slot:block.nextSlot++,triangle:info.triangle,vertices:null};block.triangles.set(info.key,record);triangleTotal++;added++;geometryChanged=true;
+  }else{
+   let maxDelta=0;for(let j=0;j<9;j++)maxDelta=Math.max(maxDelta,Math.abs(record.triangle[j]-info.triangle[j]));
+   if(maxDelta>.004){record.triangle=info.triangle;geometryChanged=true;geometryUpdated++;}
+   else if(rgb&&((hashKey(info.key)+frames)%8===0)){refresh=true;refreshed++;}
+  }
+  if(!geometryChanged&&!refresh)continue;
+  const colored=colorizeMesh(new Float32Array(record.triangle),rgb,m.rgbWidth||0,m.rgbHeight||0,m.rgbK,m.rgbC2w,depth,m.width,m.height);
+  colorizeMs+=colored.ms;record.vertices=colored.vertices;
+  for(const k of Object.keys(aggregate)){if(k!=='matchedErrorSum')aggregate[k]+=colored.stats[k]||0;}
+  if(colored.stats.meanMatchedError!==null)aggregate.matchedErrorSum+=colored.stats.meanMatchedError*colored.stats.depthMatched;
+  if(!pending.has(info.block))pending.set(info.block,new Map());
+  pending.get(info.block).set(record.slot,record.vertices);
  }
- const deltas=[];
- for(const id of changed){const block=meshBlocks.get(id),packed=new Float32Array(block.size*9);let offset=0;for(const tri of block.values()){packed.set(tri,offset);offset+=9;}deltas.push({id,xyz:packed.buffer,triangles:block.size});}
- return {deltas,added,updated,blocks:meshBlocks.size,fullBlocks:0,skippedCapacity,cacheFull:triangleTotal>=TOTAL_TRIANGLE_LIMIT};
+ const coloredBlocks=[],transfer=[];
+ for(const [id,updates] of pending){
+  const block=meshBlocks.get(id);
+  if(block.fullUpload){
+   const full=new Float32Array(block.nextSlot*18);
+   for(const rec of block.triangles.values())if(rec.vertices)full.set(rec.vertices,rec.slot*18);
+   coloredBlocks.push({id,capacityTriangles:block.capacity,usedTriangles:block.nextSlot,fullData:full.buffer,ranges:[]});
+   transfer.push(full.buffer);block.fullUpload=false;
+  }else{
+   const slots=Array.from(updates.keys()).sort((a,b)=>a-b),ranges=[];
+   for(let p=0;p<slots.length;){
+    const start=slots[p],run=[updates.get(start)];let q=p+1,last=start;
+    while(q<slots.length&&slots[q]===last+1){run.push(updates.get(slots[q]));last=slots[q];q++;}
+    const data=new Float32Array(run.length*18);run.forEach((v,j)=>data.set(v,j*18));
+    ranges.push({startSlot:start,data:data.buffer,triangles:run.length});transfer.push(data.buffer);p=q;
+   }
+   coloredBlocks.push({id,capacityTriangles:block.capacity,usedTriangles:block.nextSlot,fullData:null,ranges});
+  }
+ }
+ const colorStats={...aggregate,meanMatchedError:aggregate.depthMatched?aggregate.matchedErrorSum/aggregate.depthMatched:null};
+ const transferredBytes=transfer.reduce((n,b)=>n+b.byteLength,0);
+ return {coloredBlocks,transfer,added,geometryUpdated,refreshed,processed,blocks:meshBlocks.size,skippedCapacity,cacheFull:triangleTotal>=TOTAL_TRIANGLE_LIMIT,colorizeMs,colorStats,transferredBytes};
 }
 self.onmessage=async e=>{const m=e.data||{};try{
  if(m.type==='init'){await ensure();self.postMessage({type:'ready'});return;}
@@ -89,20 +130,12 @@ self.onmessage=async e=>{const m=e.data||{};try{
  frames++;
  if(frames===1||frames%10===0)availableTriangles=volume.surface_mesh_available_triangles();
  const extracted=volume.surface_mesh_spatial(240000);
- const merged=mergeIntoBlocks(extracted),coloredBlocks=[],transfer=[];
- const aggregate={total:0,projected:0,depthMatched:0,sampled:0,cacheHits:0,grayFallback:0,noDepth:0,nearMiss:0,midMiss:0,farMiss:0,matchedErrorSum:0};
- let colorizeMs=0;
- for(const delta of merged.deltas){
-  const colored=colorizeMesh(new Float32Array(delta.xyz),m.rgb?new Uint8Array(m.rgb):null,m.rgbWidth||0,m.rgbHeight||0,m.rgbK,m.rgbC2w,depth,m.width,m.height);
-  colorizeMs+=colored.ms;Object.keys(aggregate).forEach(k=>{if(k!=='matchedErrorSum')aggregate[k]+=colored.stats[k]||0;});
-  if(colored.stats.meanMatchedError!==null)aggregate.matchedErrorSum+=colored.stats.meanMatchedError*colored.stats.depthMatched;
-  coloredBlocks.push({id:delta.id,vertices:colored.vertices.buffer,triangles:delta.triangles});transfer.push(colored.vertices.buffer);
- }
- const colorStats={...aggregate,meanMatchedError:aggregate.depthMatched?aggregate.matchedErrorSum/aggregate.depthMatched:null};
- const changedTriangles=coloredBlocks.reduce((sum,b)=>sum+b.triangles,0),transferredBytes=coloredBlocks.reduce((sum,b)=>sum+b.vertices.byteLength,0);
+ const merged=mergeIntoBlocks(extracted,m,depth);
+ const {coloredBlocks,transfer}=merged;
+ const changedTriangles=coloredBlocks.reduce((sum,b)=>sum+(b.fullData?b.usedTriangles:b.ranges.reduce((n,r)=>n+r.triangles,0)),0);
  self.postMessage({type:'integrated',frames,updates,voxels:volume.voxel_count(),
-  coloredBlocks,colorizeMs,colorStats,triangles:triangleTotal,extractedTriangles:extracted.length/9,
-  added:merged.added,updated:merged.updated,blocks:merged.blocks,changedBlocks:coloredBlocks.length,changedTriangles,transferredBytes,fullBlocks:merged.fullBlocks,
+  coloredBlocks,colorizeMs:merged.colorizeMs,colorStats:merged.colorStats,triangles:triangleTotal,extractedTriangles:extracted.length/9,
+  added:merged.added,updated:merged.geometryUpdated,refreshed:merged.refreshed,processedTriangles:merged.processed,blocks:merged.blocks,changedBlocks:coloredBlocks.length,changedTriangles,transferredBytes:merged.transferredBytes,
   skippedCapacity:merged.skippedCapacity,cacheFull:merged.cacheFull,availableTriangles,occupancyUpdates,occupancyStats},transfer);
  busy=false;
  }catch(err){busy=false;self.postMessage({type:'error',message:err?.message||String(err)});}};
