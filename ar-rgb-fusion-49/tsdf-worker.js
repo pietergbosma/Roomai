@@ -119,9 +119,10 @@ function mergeIntoBlocks(mesh,m,depth,occupancy,checkFreeSpace){
     freeSpaceChecked++;
     if(record.lastSeenFrame===frames){freeSpaceProtected++;continue;}
     const t=record.triangle;
-    const f0=occupancy.is_confirmed_free(t[0],t[1],t[2],6),f1=occupancy.is_confirmed_free(t[3],t[4],t[5],6),f2=occupancy.is_confirmed_free(t[6],t[7],t[8],6);
+    const f0=occupancy.is_confirmed_free_nearby(t[0],t[1],t[2],6),f1=occupancy.is_confirmed_free_nearby(t[3],t[4],t[5],6),f2=occupancy.is_confirmed_free_nearby(t[6],t[7],t[8],6);
+    const fc=occupancy.is_confirmed_free_nearby((t[0]+t[3]+t[6])/3,(t[1]+t[4]+t[7])/3,(t[2]+t[5]+t[8])/3,6);
     freeVertexEvidence+=(f0?1:0)+(f1?1:0)+(f2?1:0);
-    if(f0&&f1&&f2){freeSpaceAllThree++;
+    if(f0&&f1&&f2&&fc){freeSpaceAllThree++;
      block.triangles.delete(key);block.freeSlots.push(record.slot);triangleTotal--;removed++;freeSpaceRemoved++;
      if(!pending.has(id))pending.set(id,new Map());
      pending.get(id).set(record.slot,new Float32Array(18));
