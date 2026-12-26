@@ -208,18 +208,15 @@ impl TsdfVolume {
     // Occupancy uses a coarser grid; test each TSDF voxel center against that grid.
     pub fn prune_free_space(&mut self, occupancy: &OccupancyMap, min_misses: u16) -> u32 {
         if min_misses == 0 { return 0; }
-        let occ_size = occupancy.voxel_size;
         let tsdf_size = self.voxel_size;
         let before = self.voxels.len();
         self.voxels.retain(|&(x,y,z), _| {
             let wx = (x as f32 + 0.5) * tsdf_size;
             let wy = (y as f32 + 0.5) * tsdf_size;
             let wz = (z as f32 + 0.5) * tsdf_size;
-            let key = ((wx/occ_size).floor() as i32, (wy/occ_size).floor() as i32, (wz/occ_size).floor() as i32);
-            match occupancy.cells.get(&key) {
-                Some(cell) => !(cell.log_odds <= -1.40 && cell.misses >= min_misses && cell.misses >= cell.hits.saturating_mul(3).saturating_add(min_misses)),
-                None => true,
-            }
+            // Occupancy rays are sparse; accept nearby free evidence but veto any
+            // neighboring cell with repeated occupied-surface observations.
+            !occupancy.is_confirmed_free_nearby(wx, wy, wz, min_misses)
         });
         (before - self.voxels.len()) as u32
     }
