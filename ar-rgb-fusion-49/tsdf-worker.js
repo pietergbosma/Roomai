@@ -9,7 +9,7 @@ function colorizeMesh(xyz,rgb,width,height,K,c2w,depth,depthWidth,depthHeight){
  const r10=c2w?.[4]??0,r11=c2w?.[5]??1,r12=c2w?.[6]??0;
  const r20=c2w?.[8]??0,r21=c2w?.[9]??0,r22=c2w?.[10]??1;
  const tx=c2w?.[3]??0,ty=c2w?.[7]??0,tz=c2w?.[11]??0;
- let projected=0,depthMatched=0,sampled=0,cacheHits=0,coloredVertices=0,noDepth=0,nearMiss=0,midMiss=0,farMiss=0,matchedErrorSum=0;
+ let projected=0,depthMatched=0,sampled=0,cacheHits=0,coloredVertices=0,noDepth=0,nearMiss=0,midMiss=0,farMiss=0,meshInFront=0,meshBehind=0,matchedErrorSum=0;
  for(let i=0;i<total;i++){
   const x=xyz[i*3],y=xyz[i*3+1],z=xyz[i*3+2],key=Math.round(x/.02)+','+Math.round(y/.02)+','+Math.round(z/.02);
   let color=meshColorCache.get(key)||[.58,.60,.62];
@@ -22,12 +22,12 @@ function colorizeMesh(xyz,rgb,width,height,K,c2w,depth,depthWidth,depthHeight){
     if(u>=0&&u<width&&v>=0&&v<height){
      projected++;
      const du0=Math.floor((u+.5)*depthWidth/width),dv0=Math.floor((v+.5)*depthHeight/height);
-     let bestDiff=Infinity;
+     let bestDiff=Infinity,bestSignedDiff=0;
      for(let oy=-1;oy<=1;oy++)for(let ox=-1;ox<=1;ox++){
       const du=du0+ox,dv=dv0+oy;
       if(du<0||du>=depthWidth||dv<0||dv>=depthHeight)continue;
       const observed=depth[dv*depthWidth+du];
-      if(Number.isFinite(observed)){const diff=Math.abs(observed-cz);if(diff<bestDiff)bestDiff=diff;}
+      if(Number.isFinite(observed)){const signed=observed-cz,diff=Math.abs(signed);if(diff<bestDiff){bestDiff=diff;bestSignedDiff=signed;}}
      }
      if(bestDiff<=Math.max(.04,cz*.02)){
       depthMatched++;matchedErrorSum+=bestDiff;
@@ -38,9 +38,8 @@ function colorizeMesh(xyz,rgb,width,height,K,c2w,depth,depthWidth,depthHeight){
        meshColorCache.set(key,color);sampled++;
       }
      }else if(!Number.isFinite(bestDiff))noDepth++;
-     else if(bestDiff<=.08)nearMiss++;
-     else if(bestDiff<=.15)midMiss++;
-     else farMiss++;
+     else if(bestSignedDiff>0){meshInFront++;if(bestDiff<=.08)nearMiss++;else if(bestDiff<=.15)midMiss++;else farMiss++;}
+     else {meshBehind++;if(bestDiff<=.08)nearMiss++;else if(bestDiff<=.15)midMiss++;else farMiss++;}
     }
    }
   }
@@ -48,12 +47,12 @@ function colorizeMesh(xyz,rgb,width,height,K,c2w,depth,depthWidth,depthHeight){
   out[i*6]=x;out[i*6+1]=y;out[i*6+2]=z;out[i*6+3]=color[0];out[i*6+4]=color[1];out[i*6+5]=color[2];
  }
  if(meshColorCache.size>500000){const keep=new Map();let n=0;for(const entry of meshColorCache){keep.set(...entry);if(++n>=360000)break;}meshColorCache.clear();for(const entry of keep)meshColorCache.set(...entry);}
- return {vertices:out,ms:performance.now()-started,stats:{total,projected,depthMatched,sampled,cacheHits,grayFallback:Math.max(0,total-coloredVertices),noDepth,nearMiss,midMiss,farMiss,meanMatchedError:depthMatched?matchedErrorSum/depthMatched:null,canSample}};
+ return {vertices:out,ms:performance.now()-started,stats:{total,projected,depthMatched,sampled,cacheHits,grayFallback:Math.max(0,total-coloredVertices),noDepth,nearMiss,midMiss,farMiss,meshInFront,meshBehind,meanMatchedError:depthMatched?matchedErrorSum/depthMatched:null,canSample}};
 }
 
 const BLOCK_SIZE=.32,TOTAL_TRIANGLE_LIMIT=720000,MAX_EXTRACTED_TRIANGLES=240000,STALE_COMPLETE_PASSES=3,OCCUPANCY_STRIDE=3;
 let meshBlocks=new Map(),triangleTotal=0,availableTriangles=0;
-let lastTsdfPruneStats=[0,0,0,0];
+let lastTsdfPruneStats=[0,0,0,0],lastTsdfPruneFrame=0;
 let lastFreeSpaceDiagnostics={freeSpaceChecked:0,freeSpaceProtected:0,freeVertexEvidence:0,freeSpaceAllThree:0,freeSpaceRemoved:0,pruneFrame:0};
 async function ensure(){if(volume&&occupancy)return;await init();if(!volume)volume=new TsdfVolume(VOXEL,TRUNC);if(!occupancy)occupancy=new OccupancyMap(.02);}
 function triangleInfo(a,b,c){
@@ -68,7 +67,7 @@ function triangleInfo(a,b,c){
 function hashKey(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return h>>>0;}
 function mergeIntoBlocks(mesh,m,depth,occupancy,checkFreeSpace){
  let added=0,geometryUpdated=0,refreshed=0,skippedCapacity=0,processed=0;
- const pending=new Map(),aggregate={total:0,projected:0,depthMatched:0,sampled:0,cacheHits:0,grayFallback:0,noDepth:0,nearMiss:0,midMiss:0,farMiss:0,matchedErrorSum:0};
+ const pending=new Map(),aggregate={total:0,projected:0,depthMatched:0,sampled:0,cacheHits:0,grayFallback:0,noDepth:0,nearMiss:0,midMiss:0,farMiss:0,meshInFront:0,meshBehind:0,matchedErrorSum:0};
  let colorizeMs=0;
  const rgb=m.rgb?new Uint8Array(m.rgb):null;
  for(let i=0;i+8<mesh.length;i+=9){
@@ -156,7 +155,7 @@ function mergeIntoBlocks(mesh,m,depth,occupancy,checkFreeSpace){
 }
 self.onmessage=async e=>{const m=e.data||{};try{
  if(m.type==='init'){await ensure();self.postMessage({type:'ready'});return;}
- if(m.type==='clear'){await ensure();volume.clear();occupancy.clear();frames=0;meshBlocks.clear();triangleTotal=0;availableTriangles=0;meshColorCache.clear();lastTsdfPruneStats=[0,0,0,0];lastFreeSpaceDiagnostics={freeSpaceChecked:0,freeSpaceProtected:0,freeVertexEvidence:0,freeSpaceAllThree:0,freeSpaceRemoved:0,pruneFrame:0};self.postMessage({type:'cleared'});return;}
+ if(m.type==='clear'){await ensure();volume.clear();occupancy.clear();frames=0;meshBlocks.clear();triangleTotal=0;availableTriangles=0;meshColorCache.clear();lastTsdfPruneStats=[0,0,0,0];lastTsdfPruneFrame=0;lastFreeSpaceDiagnostics={freeSpaceChecked:0,freeSpaceProtected:0,freeVertexEvidence:0,freeSpaceAllThree:0,freeSpaceRemoved:0,pruneFrame:0};self.postMessage({type:'cleared'});return;}
  if(m.type!=='integrate')return;
  await ensure();if(busy)return;busy=true;
  const depth=new Float32Array(m.depth),pose=Float32Array.from(m.c2w);
@@ -166,7 +165,7 @@ self.onmessage=async e=>{const m=e.data||{};try{
  frames++;
  const prunePass=frames%10===0;
  const pruneStats=prunePass?volume.prune_free_space_diagnostics(occupancy,6):lastTsdfPruneStats;
- if(prunePass)lastTsdfPruneStats=Array.from(pruneStats);
+ if(prunePass){lastTsdfPruneStats=Array.from(pruneStats);lastTsdfPruneFrame=frames;}
  const [tsdfPruneChecked,tsdfPruneFreeEvidence,tsdfPruneOccupiedVeto,prunedVoxels]=lastTsdfPruneStats;
  if(frames===1||frames%10===0)availableTriangles=volume.surface_mesh_available_triangles();
  const extracted=volume.surface_mesh_spatial(MAX_EXTRACTED_TRIANGLES);
@@ -174,7 +173,7 @@ self.onmessage=async e=>{const m=e.data||{};try{
  if(prunePass)lastFreeSpaceDiagnostics={freeSpaceChecked:merged.freeSpaceChecked,freeSpaceProtected:merged.freeSpaceProtected,freeVertexEvidence:merged.freeVertexEvidence,freeSpaceAllThree:merged.freeSpaceAllThree,freeSpaceRemoved:merged.freeSpaceRemoved,pruneFrame:frames};
  const {coloredBlocks,transfer}=merged;
  const changedTriangles=coloredBlocks.reduce((sum,b)=>sum+(b.fullData?b.usedTriangles:b.ranges.reduce((n,r)=>n+r.triangles,0)),0);
- self.postMessage({type:'integrated',frames,updates,voxels:volume.voxel_count(),prunedVoxels,tsdfPruneChecked:lastTsdfPruneStats[0],tsdfPruneFreeEvidence:lastTsdfPruneStats[1],tsdfPruneOccupiedVeto:lastTsdfPruneStats[2],
+ self.postMessage({type:'integrated',frames,updates,voxels:volume.voxel_count(),prunedVoxels,tsdfPruneChecked:lastTsdfPruneStats[0],tsdfPruneFreeEvidence:lastTsdfPruneStats[1],tsdfPruneOccupiedVeto:lastTsdfPruneStats[2],tsdfPruneFrame:lastTsdfPruneFrame,
   coloredBlocks,colorizeMs:merged.colorizeMs,colorStats:merged.colorStats,triangles:triangleTotal,extractedTriangles:extracted.length/9,
   added:merged.added,updated:merged.geometryUpdated,refreshed:merged.refreshed,removed:merged.removed,freeSpaceRemoved:lastFreeSpaceDiagnostics.freeSpaceRemoved,freeSpaceChecked:lastFreeSpaceDiagnostics.freeSpaceChecked,freeSpaceProtected:lastFreeSpaceDiagnostics.freeSpaceProtected,freeVertexEvidence:lastFreeSpaceDiagnostics.freeVertexEvidence,freeSpaceAllThree:lastFreeSpaceDiagnostics.freeSpaceAllThree,freeSpacePruneFrame:lastFreeSpaceDiagnostics.pruneFrame,completeExtraction:merged.completeExtraction,processedTriangles:merged.processed,blocks:merged.blocks,changedBlocks:coloredBlocks.length,changedTriangles,transferredBytes:merged.transferredBytes,
   skippedCapacity:merged.skippedCapacity,cacheFull:merged.cacheFull,availableTriangles,occupancyUpdates,occupancyStats},transfer);
