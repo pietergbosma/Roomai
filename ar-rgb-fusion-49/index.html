@@ -119,7 +119,7 @@ function ensureTsdfWorker(){
    $('meshCounter').textContent='Mesh-cache: '+meshCount.toLocaleString('nl-NL')+' / 720.000';
    if(m.coloredBlocks&&gl){
     recordPerf('workerColorize',m.colorizeMs||0);
-    meshUpdateStats={changedBlocks:m.changedBlocks||m.coloredBlocks.length,changedTriangles:m.changedTriangles||0,transferredBytes:m.transferredBytes||0,uploadedBytes:0,added:m.added||0,updated:m.updated||0,refreshed:m.refreshed||0,removed:m.removed||0,freeSpaceRemoved:m.freeSpaceRemoved||0,freeSpaceChecked:m.freeSpaceChecked||0,freeSpaceProtected:m.freeSpaceProtected||0,freeVertexEvidence:m.freeVertexEvidence||0,freeSpaceAllThree:m.freeSpaceAllThree||0,uploadCalls:0,prunedVoxels:m.prunedVoxels||0,tsdfPruneChecked:m.tsdfPruneChecked||0,tsdfPruneFreeEvidence:m.tsdfPruneFreeEvidence||0,tsdfPruneOccupiedVeto:m.tsdfPruneOccupiedVeto||0,completeExtraction:!!m.completeExtraction};
+    meshUpdateStats={changedBlocks:m.changedBlocks||m.coloredBlocks.length,changedTriangles:m.changedTriangles||0,transferredBytes:m.transferredBytes||0,uploadedBytes:0,added:m.added||0,updated:m.updated||0,refreshed:m.refreshed||0,removed:m.removed||0,freeSpaceRemoved:m.freeSpaceRemoved||0,freeSpaceChecked:m.freeSpaceChecked||0,freeSpaceProtected:m.freeSpaceProtected||0,freeVertexEvidence:m.freeVertexEvidence||0,freeSpaceAllThree:m.freeSpaceAllThree||0,freeSpacePruneFrame:m.freeSpacePruneFrame||0,uploadCalls:0,prunedVoxels:m.prunedVoxels||0,tsdfPruneChecked:m.tsdfPruneChecked||0,tsdfPruneFreeEvidence:m.tsdfPruneFreeEvidence||0,tsdfPruneOccupiedVeto:m.tsdfPruneOccupiedVeto||0,completeExtraction:!!m.completeExtraction};
     const uploadStarted=performance.now();let uploadCalls=0;
     for(const block of m.coloredBlocks){
      let gpu=meshGpuBlocks.get(block.id);
