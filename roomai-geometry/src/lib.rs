@@ -428,7 +428,9 @@ mod tsdf_pruning_tests {
         occupancy.cells.insert((0,0,0), OccupancyVoxel { log_odds: -1.6, hits: 0, misses: 8, last_free_frame: 8, last_hit_frame: 0 });
         occupancy.cells.insert((4,0,0), OccupancyVoxel { log_odds: 2.0, hits: 8, misses: 0, last_free_frame: 0, last_hit_frame: 8 });
         occupancy.cells.insert((8,0,0), OccupancyVoxel { log_odds: -1.6, hits: 2, misses: 8, last_free_frame: 8, last_hit_frame: 2 });
-        let removed = tsdf.prune_free_space(&occupancy, 6);
+        let diagnostics = tsdf.prune_free_space_diagnostics(&occupancy, 6);
+        assert_eq!(diagnostics, vec![3,1,1,1], "expected 3 checked, 1 free candidate, 1 occupied veto and 1 removal");
+        let removed = diagnostics[3];
         assert_eq!(removed, 1);
         assert!(!tsdf.voxels.contains_key(&(0,0,0)));
         assert!(tsdf.voxels.contains_key(&(4,0,0)), "occupied cells must be preserved");
