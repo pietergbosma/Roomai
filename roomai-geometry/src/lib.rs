@@ -365,6 +365,25 @@ impl OccupancyMap {
         self.cells.get(&key).map(|cell| cell.log_odds <= -1.40 && cell.misses >= min_misses && cell.misses >= cell.hits.saturating_mul(3).saturating_add(min_misses)).unwrap_or(false)
     }
 
+    // Check a one-cell neighborhood to tolerate small raster/pose quantization offsets.
+    // Strong occupied evidence anywhere in the neighborhood vetoes the free-space result.
+    pub fn is_confirmed_free_nearby(&self, x: f32, y: f32, z: f32, min_misses: u16) -> bool {
+        if !x.is_finite() || !y.is_finite() || !z.is_finite() || min_misses == 0 { return false; }
+        let s=self.voxel_size;
+        let ix=(x/s).floor() as i32; let iy=(y/s).floor() as i32; let iz=(z/s).floor() as i32;
+        let mut found_free=false;
+        for dx in -1..=1 { for dy in -1..=1 { for dz in -1..=1 {
+            if let Some(cell)=self.cells.get(&(ix+dx,iy+dy,iz+dz)) {
+                if cell.log_odds >= 0.0 && cell.hits >= 2 { return false; }
+                if cell.log_odds <= -1.40 && cell.misses >= min_misses &&
+                   cell.misses >= cell.hits.saturating_mul(3).saturating_add(min_misses) {
+                    found_free=true;
+                }
+            }
+        }}}
+        found_free
+    }
+
     pub fn stats(&self) -> Vec<u32> {
         let mut free=0u32; let mut occupied=0u32; let mut uncertain=0u32;
         for cell in self.cells.values() {
