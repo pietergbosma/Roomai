@@ -400,6 +400,14 @@ impl OccupancyMap {
 mod tsdf_pruning_tests {
     use super::*;
     #[test]
+    fn neighborhood_free_evidence_tolerates_adjacent_cell_but_occupied_neighbor_vetoes() {
+        let mut occupancy = OccupancyMap { voxel_size: 0.02, cells: HashMap::new(), frames: 8 };
+        occupancy.cells.insert((1,0,0), OccupancyVoxel { log_odds: -1.6, hits: 0, misses: 8, last_free_frame: 8, last_hit_frame: 0 });
+        assert!(occupancy.is_confirmed_free_nearby(0.001,0.001,0.001,6));
+        occupancy.cells.insert((0,0,0), OccupancyVoxel { log_odds: 2.0, hits: 2, misses: 0, last_free_frame: 0, last_hit_frame: 8 });
+        assert!(!occupancy.is_confirmed_free_nearby(0.001,0.001,0.001,6));
+    }
+    #[test]
     fn prunes_only_repeatedly_observed_free_space() {
         let mut tsdf = TsdfVolume { voxel_size: 0.02, truncation: 0.06, voxels: HashMap::new(), frames: 0 };
         tsdf.voxels.insert((0,0,0), Voxel { tsdf: 0.0, weight: 3.0, observations: 3, last_frame: 3 });
