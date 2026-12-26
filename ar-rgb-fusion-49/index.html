@@ -104,7 +104,7 @@ function queueFusionFrame(view,depth,pixels){
 }
 function ensureTsdfWorker(){
  if(tsdfWorker)return tsdfWorker;
- tsdfWorker=new Worker('./tsdf-worker.js?v=49-persist-free-prune-2',{type:'module'});
+ tsdfWorker=new Worker('./tsdf-worker.js?v=49-neighborhood-free-prune-1',{type:'module'});
  tsdfWorker.onmessage=e=>{
   const m=e.data||{};
   if(m.type==='ready'){
