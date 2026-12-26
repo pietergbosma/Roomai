@@ -215,8 +215,7 @@ impl TsdfVolume {
             let wx=(x as f32+0.5)*tsdf_size;
             let wy=(y as f32+0.5)*tsdf_size;
             let wz=(z as f32+0.5)*tsdf_size;
-            let status=occupancy.free_space_status_nearby(wx,wy,wz,min_misses);
-            let free=status[0]!=0; let occupied=status[1]!=0;
+            let (free,occupied)=occupancy.free_space_status_nearby_internal(wx,wy,wz,min_misses);
             if free { free_evidence+=1; }
             if occupied { occupied_veto+=1; }
             let should_remove=free&&!occupied;
@@ -371,28 +370,10 @@ impl OccupancyMap {
         self.cells.get(&key).map(|cell| cell.log_odds <= -1.40 && cell.misses >= min_misses && cell.misses >= cell.hits.saturating_mul(3).saturating_add(min_misses)).unwrap_or(false)
     }
 
-    // Return [free_evidence_found, occupied_neighbor_found] for diagnostics and safe pruning.
-    pub fn free_space_status_nearby(&self, x: f32, y: f32, z: f32, min_misses: u16) -> Vec<u32> {
-        if !x.is_finite() || !y.is_finite() || !z.is_finite() || min_misses == 0 { return vec![0,0]; }
-        let s=self.voxel_size;
-        let ix=(x/s).floor() as i32; let iy=(y/s).floor() as i32; let iz=(z/s).floor() as i32;
-        let mut found_free=false; let mut found_occupied=false;
-        for dx in -1..=1 { for dy in -1..=1 { for dz in -1..=1 {
-            if let Some(cell)=self.cells.get(&(ix+dx,iy+dy,iz+dz)) {
-                if cell.log_odds >= 0.0 && cell.hits >= 2 { found_occupied=true; }
-                if cell.log_odds <= -1.40 && cell.misses >= min_misses &&
-                   cell.misses >= cell.hits.saturating_mul(3).saturating_add(min_misses) {
-                    found_free=true;
-                }
-            }
-        }}}
-        vec![found_free as u32,found_occupied as u32]
-    }
-
     // Strong occupied evidence anywhere in the neighborhood vetoes the free-space result.
     pub fn is_confirmed_free_nearby(&self, x: f32, y: f32, z: f32, min_misses: u16) -> bool {
-        let status=self.free_space_status_nearby(x,y,z,min_misses);
-        status[0]!=0 && status[1]==0
+        let (free,occupied)=self.free_space_status_nearby_internal(x,y,z,min_misses);
+        free && !occupied
     }
 
     pub fn stats(&self) -> Vec<u32> {
@@ -405,6 +386,25 @@ impl OccupancyMap {
         vec![self.cells.len() as u32,free,occupied,uncertain,self.frames]
     }
     pub fn clear(&mut self) { self.cells.clear(); self.frames=0; }
+}
+
+impl OccupancyMap {
+    fn free_space_status_nearby_internal(&self, x: f32, y: f32, z: f32, min_misses: u16) -> (bool,bool) {
+        if !x.is_finite() || !y.is_finite() || !z.is_finite() || min_misses == 0 { return (false,false); }
+        let s=self.voxel_size;
+        let ix=(x/s).floor() as i32; let iy=(y/s).floor() as i32; let iz=(z/s).floor() as i32;
+        let mut found_free=false; let mut found_occupied=false;
+        for dx in -1..=1 { for dy in -1..=1 { for dz in -1..=1 {
+            if let Some(cell)=self.cells.get(&(ix+dx,iy+dy,iz+dz)) {
+                if cell.log_odds >= 0.0 && cell.hits >= 2 { found_occupied=true; }
+                if cell.log_odds <= -1.40 && cell.misses >= min_misses &&
+                   cell.misses >= cell.hits.saturating_mul(3).saturating_add(min_misses) {
+                    found_free=true;
+                }
+            }
+        }}}
+        (found_free,found_occupied)
+    }
 }
 
 #[cfg(test)]
