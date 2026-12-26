@@ -206,19 +206,28 @@ impl TsdfVolume {
 
     // Remove TSDF voxels only where repeated occupancy rays provide strong free-space evidence.
     // Occupancy uses a coarser grid; test each TSDF voxel center against that grid.
-    pub fn prune_free_space(&mut self, occupancy: &OccupancyMap, min_misses: u16) -> u32 {
-        if min_misses == 0 { return 0; }
+    pub fn prune_free_space_diagnostics(&mut self, occupancy: &OccupancyMap, min_misses: u16) -> Vec<u32> {
+        if min_misses == 0 { return vec![0,0,0,0]; }
         let tsdf_size = self.voxel_size;
-        let before = self.voxels.len();
+        let mut checked=0u32; let mut free_evidence=0u32; let mut occupied_veto=0u32; let mut removed=0u32;
         self.voxels.retain(|&(x,y,z), _| {
-            let wx = (x as f32 + 0.5) * tsdf_size;
-            let wy = (y as f32 + 0.5) * tsdf_size;
-            let wz = (z as f32 + 0.5) * tsdf_size;
-            // Occupancy rays are sparse; accept nearby free evidence but veto any
-            // neighboring cell with repeated occupied-surface observations.
-            !occupancy.is_confirmed_free_nearby(wx, wy, wz, min_misses)
+            checked+=1;
+            let wx=(x as f32+0.5)*tsdf_size;
+            let wy=(y as f32+0.5)*tsdf_size;
+            let wz=(z as f32+0.5)*tsdf_size;
+            let status=occupancy.free_space_status_nearby(wx,wy,wz,min_misses);
+            let free=status[0]!=0; let occupied=status[1]!=0;
+            if free { free_evidence+=1; }
+            if occupied { occupied_veto+=1; }
+            let should_remove=free&&!occupied;
+            if should_remove { removed+=1; }
+            !should_remove
         });
-        (before - self.voxels.len()) as u32
+        vec![checked,free_evidence,occupied_veto,removed]
+    }
+
+    pub fn prune_free_space(&mut self, occupancy: &OccupancyMap, min_misses: u16) -> u32 {
+        self.prune_free_space_diagnostics(occupancy,min_misses)[3]
     }
 
     pub fn voxel_count(&self) -> usize { self.voxels.len() }
@@ -362,23 +371,28 @@ impl OccupancyMap {
         self.cells.get(&key).map(|cell| cell.log_odds <= -1.40 && cell.misses >= min_misses && cell.misses >= cell.hits.saturating_mul(3).saturating_add(min_misses)).unwrap_or(false)
     }
 
-    // Check a one-cell neighborhood to tolerate small raster/pose quantization offsets.
-    // Strong occupied evidence anywhere in the neighborhood vetoes the free-space result.
-    pub fn is_confirmed_free_nearby(&self, x: f32, y: f32, z: f32, min_misses: u16) -> bool {
-        if !x.is_finite() || !y.is_finite() || !z.is_finite() || min_misses == 0 { return false; }
+    // Return [free_evidence_found, occupied_neighbor_found] for diagnostics and safe pruning.
+    pub fn free_space_status_nearby(&self, x: f32, y: f32, z: f32, min_misses: u16) -> Vec<u32> {
+        if !x.is_finite() || !y.is_finite() || !z.is_finite() || min_misses == 0 { return vec![0,0]; }
         let s=self.voxel_size;
         let ix=(x/s).floor() as i32; let iy=(y/s).floor() as i32; let iz=(z/s).floor() as i32;
-        let mut found_free=false;
+        let mut found_free=false; let mut found_occupied=false;
         for dx in -1..=1 { for dy in -1..=1 { for dz in -1..=1 {
             if let Some(cell)=self.cells.get(&(ix+dx,iy+dy,iz+dz)) {
-                if cell.log_odds >= 0.0 && cell.hits >= 2 { return false; }
+                if cell.log_odds >= 0.0 && cell.hits >= 2 { found_occupied=true; }
                 if cell.log_odds <= -1.40 && cell.misses >= min_misses &&
                    cell.misses >= cell.hits.saturating_mul(3).saturating_add(min_misses) {
                     found_free=true;
                 }
             }
         }}}
-        found_free
+        vec![found_free as u32,found_occupied as u32]
+    }
+
+    // Strong occupied evidence anywhere in the neighborhood vetoes the free-space result.
+    pub fn is_confirmed_free_nearby(&self, x: f32, y: f32, z: f32, min_misses: u16) -> bool {
+        let status=self.free_space_status_nearby(x,y,z,min_misses);
+        status[0]!=0 && status[1]==0
     }
 
     pub fn stats(&self) -> Vec<u32> {
