@@ -34,7 +34,10 @@ impl TsdfVolume {
             return Err(JsValue::from_str("Ongeldige dieptekaart, intrinsics, pose of stride"));
         }
         if c2w.iter().any(|v| !v.is_finite()) { return Err(JsValue::from_str("Pose bevat geen eindige waarden")); }
-        let mut updates = 0u32;
+        // Aggregate all pixel-ray contributions per voxel within this frame first.
+        // Neighboring pixels are highly correlated; letting each ray increment the
+        // persistent TSDF weight would make one viewpoint outweigh later viewpoints.
+        let mut frame_samples: HashMap<(i32, i32, i32), (f32, u16)> = HashMap::new();
         let frame_id = self.frames + 1;
         let step = self.voxel_size;
         let mu = self.truncation;
@@ -44,7 +47,6 @@ impl TsdfVolume {
                 if !z.is_finite() || z < 0.15 || z > 12.0 { continue; }
                 let rx = (u as f32 - cx) / fx;
                 let ry = (v as f32 - cy) / fy;
-                let ray_len = (rx*rx + ry*ry + 1.0).sqrt();
                 let start = (z - mu).max(0.10);
                 let end = z + mu;
                 let mut t = start;
@@ -56,19 +58,28 @@ impl TsdfVolume {
                     let key = ((wx/step).floor() as i32, (wy/step).floor() as i32, (wz/step).floor() as i32);
                     // Projective signed distance along camera z; normalized to [-1, 1].
                     let sdf = ((z-t)/mu).clamp(-1.0, 1.0);
-                    let voxel = self.voxels.entry(key).or_default();
-                    if voxel.last_frame != frame_id {
-                        voxel.last_frame = frame_id;
-                        voxel.observations = voxel.observations.saturating_add(1);
-                    }
-                    let new_weight = (voxel.weight + 1.0).min(64.0);
-                    voxel.tsdf = (voxel.tsdf*voxel.weight + sdf) / (voxel.weight + 1.0);
-                    voxel.weight = new_weight;
-                    updates += 1;
+                    let sample = frame_samples.entry(key).or_insert((0.0, 0));
+                    sample.0 += sdf;
+                    sample.1 = sample.1.saturating_add(1);
                     t += step;
                 }
-                let _ = ray_len;
             }
+        }
+        let mut updates = 0u32;
+        for (key, (sdf_sum, sample_count)) in frame_samples {
+            if sample_count == 0 { continue; }
+            let sdf = sdf_sum / sample_count as f32;
+            let voxel = self.voxels.entry(key).or_default();
+            if voxel.last_frame != frame_id {
+                voxel.last_frame = frame_id;
+                voxel.observations = voxel.observations.saturating_add(1);
+            }
+            // One balanced TSDF vote per voxel per depth frame, regardless of how
+            // many adjacent image pixels happened to traverse that same voxel.
+            let new_weight = (voxel.weight + 1.0).min(64.0);
+            voxel.tsdf = (voxel.tsdf*voxel.weight + sdf) / (voxel.weight + 1.0);
+            voxel.weight = new_weight;
+            updates += 1;
         }
         self.frames += 1;
         Ok(updates)
@@ -424,6 +435,20 @@ impl OccupancyMap {
 #[cfg(test)]
 mod tsdf_pruning_tests {
     use super::*;
+    #[test]
+    fn tsdf_weight_counts_one_balanced_vote_per_voxel_per_frame() {
+        let mut tsdf = TsdfVolume::new(0.02, 0.06).unwrap();
+        let depth = vec![1.0f32, 1.0];
+        let pose = [1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0., 0.,0.,0.,1.];
+        tsdf.integrate_depth_frame(&depth, 2, 1, 1000., 1000., 0.5, 0., &pose, 1).unwrap();
+        assert!(!tsdf.voxels.is_empty());
+        assert!(tsdf.voxels.values().all(|v| v.weight <= 1.0 && v.observations == 1),
+            "overlapping pixel rays must contribute only one persistent vote per voxel in a frame");
+        tsdf.integrate_depth_frame(&depth, 2, 1, 1000., 1000., 0.5, 0., &pose, 1).unwrap();
+        assert!(tsdf.voxels.values().all(|v| v.weight <= 2.0 && v.observations == 2),
+            "a second frame should add exactly one more vote to voxels seen in both frames");
+    }
+
     #[test]
     fn neighborhood_free_evidence_tolerates_adjacent_cell_but_occupied_neighbor_vetoes() {
         let mut occupancy = OccupancyMap { voxel_size: 0.02, cells: HashMap::new(), frames: 8 };
