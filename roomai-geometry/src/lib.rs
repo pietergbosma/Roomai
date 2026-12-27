@@ -155,6 +155,12 @@ impl TsdfVolume {
 
     // Stratified extraction: 32cm world blocks are visited round-robin.
     pub fn surface_mesh_spatial(&self, max_triangles: usize) -> Vec<f32> {
+        self.surface_mesh_spatial_rotating(max_triangles, 0)
+    }
+
+    // Rotate the starting point between capped extractions so the same spatial
+    // subset is not permanently favored. Rotation is a candidate-cell offset.
+    pub fn surface_mesh_spatial_rotating(&self, max_triangles: usize, rotation: usize) -> Vec<f32> {
         if max_triangles == 0 { return Vec::new(); }
         let corners = [(0,0,0),(1,0,0),(1,1,0),(0,1,0),(0,0,1),(1,0,1),(1,1,1),(0,1,1)];
         let tetrahedra = [[0usize,5,1,6],[0,1,2,6],[0,2,3,6],[0,3,7,6],[0,7,4,6],[0,4,5,6]];
@@ -169,8 +175,12 @@ impl TsdfVolume {
         let mut candidates=Vec::new();
         for rank in 0..max_rank { for cells in blocks.values() { if let Some(&c)=cells.get(rank) { candidates.push(c); } } }
         let mut out=Vec::new(); let mut values=[Voxel::default();8]; let mut positions=[[0.0f32;3];8];
-        for (x,y,z) in candidates {
+        let candidate_count=candidates.len();
+        if candidate_count==0 { return out; }
+        let start=rotation % candidate_count;
+        for offset in 0..candidate_count {
             if out.len()/9 >= max_triangles { break; }
+            let (x,y,z)=candidates[(start+offset)%candidate_count];
             for i in 0..8 {
                 let (dx,dy,dz)=corners[i]; values[i]=self.voxels[&(x+dx,y+dy,z+dz)];
                 positions[i]=[(x+dx) as f32*self.voxel_size+self.voxel_size*0.5,(y+dy) as f32*self.voxel_size+self.voxel_size*0.5,(z+dz) as f32*self.voxel_size+self.voxel_size*0.5];
