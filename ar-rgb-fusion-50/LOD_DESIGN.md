@@ -1,27 +1,28 @@
 # RoomAI v50 — Progressive mesh prototype
 
-This version is intentionally isolated from v49. It starts from the v49 TSDF/RGB-D pipeline, including the active 720,000-triangle cap guard, and gives v50 its own Rust/WASM build output.
+v50 is isolated from v49. It starts from the v49 metric TSDF/RGB-D pipeline, including its active mesh-cap guard, and builds its own Rust/WASM module.
 
-## Reconstruction strategy
+## Implemented first stage
 
-The v50 target is a coarse-to-fine surface representation:
+- The source TSDF remains metric at 2 cm voxel spacing.
+- A separate **coarse 8 cm preview mesh** is extracted from the same TSDF on a 4-voxel lattice.
+- Coarse extraction accepts supported voxels after one observation, so a provisional broad surface can appear before the fine mesh reaches its two-observation stability threshold.
+- The coarse preview is refreshed every 10 worker depth frames and colorized in the worker.
+- The coarse surface is rendered first with a small depth bias; the existing fine mesh is drawn afterward and wins where it has measured detail.
+- The coarse preview has a 30,000-triangle budget and its own GPU buffer. It does not consume the fine mesh's 720,000-triangle cache.
 
-1. **Coarse coverage:** represent broad, stable surfaces with a low triangle budget so floor, walls and large furniture surfaces appear quickly.
-2. **Medium refinement:** replace coarse patches locally when new measurements show edges, curvature or depth variation.
-3. **Fine refinement:** preserve sensor-supported detail at roughly 1–2 cm where the depth map provides enough evidence.
-4. **Persistent spatial ownership:** a fine patch supersedes its coarse parent in the same world-space region; unrelated regions remain untouched.
-5. **Metric source of truth:** the existing metric WebXR depth and TSDF remain authoritative. LOD changes rendering/mesh extraction, not measured depth or scale.
+## Next stages
 
-## Important implementation constraint
+1. Measure whether the coarse preview actually appears earlier and covers more room area than v49.
+2. Add local coarse-patch retirement/replacement once the fine surface is stable in that same spatial region. Until then, the coarse layer is a fallback under the fine mesh, not a fully adaptive parent-child mesh.
+3. Add a medium LOD only if the first stage proves useful.
+4. Tune refinement around depth discontinuities and surface curvature without changing the metric TSDF source of truth.
 
-Do not simply decimate the final mesh globally. That would create holes and could erase edges. Coarse patches must be generated from locally consistent TSDF surface cells, and a coarse patch may only be replaced after the fine representation has sufficient observations. Free-space deletion and LOD replacement must be separate decisions.
+## Validation gates
 
-## v50 validation gates
+- Compare first visible coverage time, coarse/fine triangle counts, worker colorization time and GPU upload time against v49.
+- Verify no obvious double surfaces, z-fighting or broad coarse triangles showing through detailed surfaces.
+- Move between viewpoints and confirm coarse coverage persists while fine detail grows.
+- Keep v49 and the approved v44 unchanged as fallbacks.
 
-- Compare first visible room coverage time against v49.
-- Compare triangle count, worker time and GPU upload time.
-- Verify that close scans locally refine coarse surfaces rather than adding an overlapping second skin.
-- Move between viewpoints and confirm previously scanned regions remain present and can still gain detail.
-- Preserve v49 and v44 unchanged as fallbacks.
-
-The initial commit is only the isolated v50 application/build scaffold. It is not yet a completed coarse-to-fine reconstruction implementation and must not be presented as such.
+This is an experimental first LOD stage, not a completed adaptive mesh system. It must pass Rust/WASM and browser syntax checks before publication.
