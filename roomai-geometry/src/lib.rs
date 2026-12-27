@@ -233,13 +233,13 @@ impl TsdfVolume {
         for offset in 0..candidates.len(){
             if out.len()/9>=max_triangles{break;}
             let(x,y,z)=candidates[(start+offset)%candidates.len()];
-            for i in 0..8{let(dx,dy,dz)=corners[i];values[i]=self.voxels[&(x+dx,y+dy,z+dz)];positions[i]=[(x+dx)as f32*self.voxel_size+self.voxel_size*.5,(y+dy)as f32*self.voxel_size+self.voxel_size*.5,(z+dz)as f32*self.voxel_size+self.voxel_size*.5];}
+            for i in 0..8{let(dx,dy,dz)=corners[i];values[i]=self.voxels[&(x+dx,y+dy,z+dz)];positions[i]=[(x+dx)as f32*self.voxel_size+self.voxel_size*0.5,(y+dy)as f32*self.voxel_size+self.voxel_size*0.5,(z+dz)as f32*self.voxel_size+self.voxel_size*0.5];}
             for tet in tetrahedra{
                 if out.len()/9>=max_triangles{break;}
                 let mut inside=[0usize;4];let mut outside=[0usize;4];let(mut ni,mut no)=(0,0);
                 for &idx in &tet{if values[idx].tsdf<0.0{inside[ni]=idx;ni+=1;}else{outside[no]=idx;no+=1;}}
                 if ni==0||ni==4{continue;}
-                let interp=|a:usize,b:usize|->[f32;3]{let va=values[a].tsdf;let vb=values[b].tsdf;let d=va-vb;let t=if d.abs()<1e-6{.5}else{(va/d).clamp(0.0,1.0)};[positions[a][0]+(positions[b][0]-positions[a][0])*t,positions[a][1]+(positions[b][1]-positions[a][1])*t,positions[a][2]+(positions[b][2]-positions[a][2])*t]};
+                let interp=|a:usize,b:usize|->[f32;3]{let va=values[a].tsdf;let vb=values[b].tsdf;let d=va-vb;let t=if d.abs()<1e-6{0.5}else{(va/d).clamp(0.0,1.0)};[positions[a][0]+(positions[b][0]-positions[a][0])*t,positions[a][1]+(positions[b][1]-positions[a][1])*t,positions[a][2]+(positions[b][2]-positions[a][2])*t]};
                 let mut tri=|a:[f32;3],b:[f32;3],c:[f32;3]|{if out.len()/9<max_triangles{out.extend_from_slice(&a);out.extend_from_slice(&b);out.extend_from_slice(&c);}};
                 if ni==1{tri(interp(inside[0],outside[0]),interp(inside[0],outside[1]),interp(inside[0],outside[2]));}
                 else if ni==3{tri(interp(outside[0],inside[0]),interp(outside[0],inside[2]),interp(outside[0],inside[1]));}
