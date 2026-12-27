@@ -1,4 +1,4 @@
-import init, { TsdfVolume, OccupancyMap } from '../ar-rgb-fusion-48/wasm/roomai_geometry.js';
+import init, { TsdfVolume, OccupancyMap } from './wasm/roomai_geometry.js';
 let volume=null,occupancy=null,frames=0,busy=false;
 const VOXEL=.02,TRUNC=.06;
 const meshColorCache=new Map();
