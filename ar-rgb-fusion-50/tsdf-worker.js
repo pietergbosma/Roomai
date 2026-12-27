@@ -154,7 +154,8 @@ function mergeIntoBlocks(mesh,m,depth,occupancy,checkFreeSpace){
  }
  const colorStats={...aggregate,meanMatchedError:aggregate.depthMatched?aggregate.matchedErrorSum/aggregate.depthMatched:null};
  const transferredBytes=transfer.reduce((n,b)=>n+b.byteLength,0);
- return {coloredBlocks,transfer,added,reusedSlots,geometryUpdated,refreshed,removed,freeSpaceRemoved,freeSpaceChecked,freeSpaceProtected,freeVertexEvidence,freeSpaceAllThree,completeExtraction,processed,blocks:meshBlocks.size,selectedSpatialBlocks:selectedBlocks.size,cumulativeSpatialBlocks:extractionBlocksSeen.size,skippedCapacity,cacheFull:triangleTotal>=TOTAL_TRIANGLE_LIMIT,colorizeMs,colorStats,transferredBytes};
+ let freeSlotsTotal=0,selectedBlockFreeSlots=0;for(const [id,b] of meshBlocks){freeSlotsTotal+=b.freeSlots.length;if(selectedBlocks.has(id))selectedBlockFreeSlots+=b.freeSlots.length;}
+ return {coloredBlocks,transfer,added,reusedSlots,freeSlotsTotal,selectedBlockFreeSlots,geometryUpdated,refreshed,removed,freeSpaceRemoved,freeSpaceChecked,freeSpaceProtected,freeVertexEvidence,freeSpaceAllThree,completeExtraction,processed,blocks:meshBlocks.size,selectedSpatialBlocks:selectedBlocks.size,cumulativeSpatialBlocks:extractionBlocksSeen.size,skippedCapacity,cacheFull:triangleTotal>=TOTAL_TRIANGLE_LIMIT,colorizeMs,colorStats,transferredBytes};
 }
 self.onmessage=async e=>{const m=e.data||{};try{
  if(m.type==='init'){await ensure();self.postMessage({type:'ready'});return;}
@@ -174,13 +175,13 @@ self.onmessage=async e=>{const m=e.data||{};try{
  // A large odd stride rotates the candidate start on every frame, spreading a capped extraction over the full TSDF.
  const extracted=volume.surface_mesh_spatial_rotating(MAX_EXTRACTED_TRIANGLES,frames*7919);
  const merged=mergeIntoBlocks(extracted,m,depth,occupancy,prunePass);
- let coarseVertices=null,coarseColorizeMs=0,coarseColorStats=null,coarseUpdate=false,coarseSpatialBlocks=0,coarseBounds=null,coarseReplacedTriangles=0;
+ let coarseVertices=null,coarseColorizeMs=0,coarseCoverageMs=0,coarseFilterMs=0,coarseColorStats=null,coarseUpdate=false,coarseSpatialBlocks=0,coarseBounds=null,coarseReplacedTriangles=0;
  if(frames===1||frames%10===0){
   coarseUpdate=true;
   const coarse=volume.surface_mesh_coarse(COARSE_TRIANGLE_LIMIT,frames*3571);
   if(coarse.length){
    // Index persistent fine triangles by 8 cm cells. Only stable fine coverage may replace coarse geometry.
-   const coverage=new Map(),cellSize=.08;
+   const coverageStarted=performance.now(),coverage=new Map(),cellSize=.08;
    for(const block of meshBlocks.values())for(const rec of block.triangles.values()){
     const t=rec.triangle,x=(t[0]+t[3]+t[6])/3,y=(t[1]+t[4]+t[7])/3,z=(t[2]+t[5]+t[8])/3;
     const abx=t[3]-t[0],aby=t[4]-t[1],abz=t[5]-t[2],acx=t[6]-t[0],acy=t[7]-t[1],acz=t[8]-t[2];
@@ -189,7 +190,8 @@ self.onmessage=async e=>{const m=e.data||{};try{
     let a=coverage.get(key);if(!a){a={count:0,x:0,y:0,z:0,nx:0,ny:0,nz:0};coverage.set(key,a);}
     a.count++;a.x+=x;a.y+=y;a.z+=z;a.nx+=nx;a.ny+=ny;a.nz+=nz;
    }
-   const kept=[];
+   coarseCoverageMs=performance.now()-coverageStarted;
+   const filterStarted=performance.now(),kept=[];
    for(let i=0;i+8<coarse.length;i+=9){
     const ax=coarse[i],ay=coarse[i+1],az=coarse[i+2],bx=coarse[i+3],by=coarse[i+4],bz=coarse[i+5],cx=coarse[i+6],cy=coarse[i+7],cz=coarse[i+8];
     const mx=(ax+bx+cx)/3,my=(ay+by+cy)/3,mz=(az+bz+cz)/3;
@@ -204,6 +206,7 @@ self.onmessage=async e=>{const m=e.data||{};try{
     }
     if(covered)coarseReplacedTriangles++;else kept.push(ax,ay,az,bx,by,bz,cx,cy,cz);
    }
+   coarseFilterMs=performance.now()-filterStarted;
    if(kept.length){
     const colored=colorizeMesh(new Float32Array(kept),m.rgb?new Uint8Array(m.rgb):null,m.rgbWidth||0,m.rgbHeight||0,m.rgbK,m.rgbC2w,depth,m.width,m.height);
     coarseVertices=colored.vertices;coarseColorizeMs=colored.ms;coarseColorStats=colored.stats;
@@ -222,7 +225,7 @@ self.onmessage=async e=>{const m=e.data||{};try{
  const {coloredBlocks,transfer}=merged;
  const changedTriangles=coloredBlocks.reduce((sum,b)=>sum+(b.fullData?b.usedTriangles:b.ranges.reduce((n,r)=>n+r.triangles,0)),0);
  self.postMessage({type:'integrated',frames,updates,voxels:volume.voxel_count(),prunedVoxels,tsdfPruneChecked:lastTsdfPruneStats[0],tsdfPruneFreeEvidence:lastTsdfPruneStats[1],tsdfPruneOccupiedVeto:lastTsdfPruneStats[2],tsdfPruneFrame:lastTsdfPruneFrame,
-  coloredBlocks,coarseMesh:coarseVertices?coarseVertices.buffer:null,coarseUpdate,coarseTriangles:coarseVertices?coarseVertices.length/18:0,coarseReplacedTriangles,coarseSpatialBlocks,coarseBounds,coarseColorizeMs,coarseColorStats,colorizeMs:merged.colorizeMs+coarseColorizeMs,colorStats:merged.colorStats,triangles:triangleTotal,extractedTriangles:extracted.length/9,
+  coloredBlocks,coarseMesh:coarseVertices?coarseVertices.buffer:null,coarseUpdate,coarseTriangles:coarseVertices?coarseVertices.length/18:0,coarseReplacedTriangles,coarseSpatialBlocks,coarseBounds,coarseColorizeMs,coarseCoverageMs,coarseFilterMs,coarseColorStats,colorizeMs:merged.colorizeMs+coarseColorizeMs,colorStats:merged.colorStats,triangles:triangleTotal,extractedTriangles:extracted.length/9,
   added:merged.added,updated:merged.geometryUpdated,refreshed:merged.refreshed,removed:merged.removed,freeSpaceRemoved:lastFreeSpaceDiagnostics.freeSpaceRemoved,freeSpaceChecked:lastFreeSpaceDiagnostics.freeSpaceChecked,freeSpaceProtected:lastFreeSpaceDiagnostics.freeSpaceProtected,freeVertexEvidence:lastFreeSpaceDiagnostics.freeVertexEvidence,freeSpaceAllThree:lastFreeSpaceDiagnostics.freeSpaceAllThree,freeSpacePruneFrame:lastFreeSpaceDiagnostics.pruneFrame,completeExtraction:merged.completeExtraction,processedTriangles:merged.processed,blocks:merged.blocks,changedBlocks:coloredBlocks.length,changedTriangles,transferredBytes:merged.transferredBytes,
   skippedCapacity:merged.skippedCapacity,reusedSlots:merged.reusedSlots,cacheFull:merged.cacheFull,selectedSpatialBlocks:merged.selectedSpatialBlocks,cumulativeSpatialBlocks:merged.cumulativeSpatialBlocks,extractionRotation:frames*7919,availableTriangles,occupancyUpdates,occupancyStats},coarseVertices?[...transfer,coarseVertices.buffer]:transfer);
  busy=false;
