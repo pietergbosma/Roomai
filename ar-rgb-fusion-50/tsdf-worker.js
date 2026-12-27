@@ -216,6 +216,7 @@ self.onmessage=async e=>{const m=e.data||{};try{
     coarseSpatialBlocks=blocks.size;coarseBounds={min:[minX,minY,minZ],max:[maxX,maxY,maxZ]};
    }
   }
+  if(!coarseVertices)coarseVertices=new Float32Array(0);
  }
  if(prunePass)lastFreeSpaceDiagnostics={freeSpaceChecked:merged.freeSpaceChecked,freeSpaceProtected:merged.freeSpaceProtected,freeVertexEvidence:merged.freeVertexEvidence,freeSpaceAllThree:merged.freeSpaceAllThree,freeSpaceRemoved:merged.freeSpaceRemoved,pruneFrame:frames};
  const {coloredBlocks,transfer}=merged;
