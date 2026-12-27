@@ -268,7 +268,7 @@ function drawOverlay(pose){
    gl.enableVertexAttribArray(a);gl.vertexAttribPointer(a,2,gl.FLOAT,false,0,0);
    gl.drawArrays(gl.TRIANGLE_STRIP,0,4);gl.depthMask(true);
   }
-  if(!overlayVisible||meshCount===0)continue;
+  if(!overlayVisible||(meshCount===0&&coarseMeshCount===0))continue;
   gl.useProgram(meshProgram);
   if(opacity<.999){gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);}else gl.disable(gl.BLEND);
   gl.enable(gl.DEPTH_TEST);gl.depthMask(true);
