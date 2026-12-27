@@ -216,13 +216,33 @@ impl TsdfVolume {
     pub fn surface_mesh_coarse(&self, max_triangles: usize, rotation: usize) -> Vec<f32> {
         if max_triangles == 0 { return Vec::new(); }
         let step=4i32;
+        let radius=2i32;
         let corners=[(0,0,0),(step,0,0),(step,step,0),(0,step,0),(0,0,step),(step,0,step),(step,step,step),(0,step,step)];
         let tetrahedra=[[0usize,5,1,6],[0,1,2,6],[0,2,3,6],[0,3,7,6],[0,7,4,6],[0,4,5,6]];
-        let mut candidates=Vec::new();
+        // Coarse grid corners rarely coincide with measured 2 cm TSDF voxels.
+        // Gather nearby fine voxels (4 cm radius) and average their signed distances.
+        let sample_corner=|gx:i32,gy:i32,gz:i32|->Option<Voxel>{
+            let(mut weighted_sum,mut total_weight,mut observations)=(0.0f32,0.0f32,0u16);
+            for dz in -radius..=radius { for dy in -radius..=radius { for dx in -radius..=radius {
+                if let Some(v)=self.voxels.get(&(gx+dx,gy+dy,gz+dz)) {
+                    if v.weight>=1.0 {
+                        let distance=(dx*dx+dy*dy+dz*dz) as f32;
+                        let spatial_weight=1.0/(1.0+distance);
+                        let w=v.weight.min(8.0)*spatial_weight;
+                        weighted_sum+=v.tsdf*w; total_weight+=w;
+                        observations=observations.max(v.observations);
+                    }
+                }
+            }}}
+            if total_weight<=0.0 {None} else {Some(Voxel{tsdf:weighted_sum/total_weight,weight:total_weight,observations,last_frame:self.frames})}
+        };
+        let mut origins=std::collections::HashSet::new();
         for &(x,y,z) in self.voxels.keys() {
-            if x.rem_euclid(step)!=0 || y.rem_euclid(step)!=0 || z.rem_euclid(step)!=0 { continue; }
-            if corners.iter().all(|&(dx,dy,dz)| self.voxels.get(&(x+dx,y+dy,z+dz))
-                .map(|v|v.weight>=1.0).unwrap_or(false)) {
+            origins.insert((x.div_euclid(step)*step,y.div_euclid(step)*step,z.div_euclid(step)*step));
+        }
+        let mut candidates=Vec::new();
+        for (x,y,z) in origins {
+            if corners.iter().all(|&(dx,dy,dz)|sample_corner(x+dx,y+dy,z+dz).is_some()) {
                 candidates.push((x,y,z));
             }
         }
@@ -233,7 +253,9 @@ impl TsdfVolume {
         for offset in 0..candidates.len(){
             if out.len()/9>=max_triangles{break;}
             let(x,y,z)=candidates[(start+offset)%candidates.len()];
-            for i in 0..8{let(dx,dy,dz)=corners[i];values[i]=self.voxels[&(x+dx,y+dy,z+dz)];positions[i]=[(x+dx)as f32*self.voxel_size+self.voxel_size*0.5,(y+dy)as f32*self.voxel_size+self.voxel_size*0.5,(z+dz)as f32*self.voxel_size+self.voxel_size*0.5];}
+            let mut valid=true;
+            for i in 0..8{let(dx,dy,dz)=corners[i];if let Some(v)=sample_corner(x+dx,y+dy,z+dz){values[i]=v;}else{valid=false;break;}positions[i]=[(x+dx)as f32*self.voxel_size+self.voxel_size*0.5,(y+dy)as f32*self.voxel_size+self.voxel_size*0.5,(z+dz)as f32*self.voxel_size+self.voxel_size*0.5];}
+            if !valid {continue;}
             for tet in tetrahedra{
                 if out.len()/9>=max_triangles{break;}
                 let mut inside=[0usize;4];let mut outside=[0usize;4];let(mut ni,mut no)=(0,0);
@@ -330,6 +352,9 @@ mod tests {
         ).unwrap();
         let mesh = v.surface_mesh(120000);
         assert!(!mesh.is_empty(), "two consistent frames should produce triangles, got {} voxels", v.voxel_count());
+        let coarse = v.surface_mesh_coarse(30000, 0);
+        assert!(!coarse.is_empty(), "coarse neighborhood extraction should recover the confirmed plane");
+        assert_eq!(coarse.len() % 9, 0, "coarse mesh must contain complete xyz triangles");
         assert_eq!(mesh.len() % 9, 0, "mesh must contain complete xyz triangles");
         let spatial_a = v.surface_mesh_spatial(120000);
         let spatial_b = v.surface_mesh_spatial(120000);
