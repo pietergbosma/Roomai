@@ -27,7 +27,7 @@ let session=null,space=null,gl=null,layer=null,program=null,buffer=null,bgProgra
 let tsdfWorker=null,tsdfWorkerReady=false,tsdfWorkerBusy=false,tsdfPendingFrames=[],tsdfQueuedFrames=0,tsdfDroppedInvalid=0,tsdfDroppedQueue=0,tsdfSurfaceBuffer=null,tsdfSurfaceCount=0,meshColorCache=new Map();let lastColorDiagnostics=null;
 const mainPerf={readback:0,depthCopy:0,colorize:0,workerColorize:0,upload:0,capturePrep:0,frame:0};let meshUpdateStats={changedBlocks:0,changedTriangles:0,transferredBytes:0,uploadedBytes:0,added:0,updated:0,refreshed:0,removed:0,freeSpaceRemoved:0,freeSpaceChecked:0,freeSpaceProtected:0,freeVertexEvidence:0,freeSpaceAllThree:0,uploadCalls:0,prunedVoxels:0,tsdfPruneChecked:0,tsdfPruneFreeEvidence:0,tsdfPruneOccupiedVeto:0,tsdfPruneFrame:0,completeExtraction:false,selectedSpatialBlocks:0,cumulativeSpatialBlocks:0,extractionRotation:0,skippedCapacity:0,reusedSlots:0,cacheFull:false,availableTriangles:0,colorStats:null};let perfFrameCounter=0,scanStartedAt=0;
 function recordPerf(key,ms){mainPerf[key]=mainPerf[key]===0?ms:mainPerf[key]*.8+ms*.2;}
-function updatePerfOverlay(){const el=$('perfOverlayStatus');if(!el)return;el.textContent='Hoofdthread · camera '+mainPerf.readback.toFixed(1)+' ms · diepte '+mainPerf.depthCopy.toFixed(1)+' ms · workerkleur '+mainPerf.workerColorize.toFixed(1)+' ms (worker) · upload '+mainPerf.upload.toFixed(1)+' ms · opname '+mainPerf.capturePrep.toFixed(1)+' ms · frame '+mainPerf.frame.toFixed(1)+' ms';}let fusionWorker=null,fusionWorkerBusy=false,fusionWorkerReady=false,meshBuffer=null,meshGpuBlocks=new Map(),meshCount=0,meshProgram=null,meshPosLoc=null,meshColorLoc=null,meshAlphaLoc=null;
+function updatePerfOverlay(){const el=$('perfOverlayStatus');if(!el)return;el.textContent='Hoofdthread · camera '+mainPerf.readback.toFixed(1)+' ms · diepte '+mainPerf.depthCopy.toFixed(1)+' ms · workerkleur '+mainPerf.workerColorize.toFixed(1)+' ms (worker) · upload '+mainPerf.upload.toFixed(1)+' ms · opname '+mainPerf.capturePrep.toFixed(1)+' ms · frame '+mainPerf.frame.toFixed(1)+' ms';}let fusionWorker=null,fusionWorkerBusy=false,fusionWorkerReady=false,meshBuffer=null,coarseMeshBuffer=null,coarseMeshCount=0,meshGpuBlocks=new Map(),meshCount=0,meshProgram=null,meshPosLoc=null,meshColorLoc=null,meshAlphaLoc=null;
 let xrBinding=null,copyProgram=null,copyBuffer=null,copyPosLoc=null,copyUvLoc=null,copySamplerLoc=null,copyTexture=null,copyFbo=null;
 let frameRecords=[],poseDiagnostics=[],bundleCaptureBusy=false,frameCount=0,captures=0,points=[],voxelIndex=new Map(),voxelCounts=[],freeEvidence=new Map(),lastCleanupPose=null,removedPoints=0,lastCapture=0,scanActive=false,overlayVisible=true,cameraVisible=true,opacity=1,worldPointSize=.028,cameraSeen=false,depthSeen=false,depthAvailableNow=false,tsdfVolume=null,tsdfReady=null,tsdfError=null,tsdfIntegratedFrames=0;
 const VOXEL_LEVELS=[.005,.01,.02,.04],MAX_POINTS=100000;let resolutionCounts={'.01':0,'.02':0,'.04':0};
@@ -107,7 +107,7 @@ function queueFusionFrame(view,depth,pixels){
 }
 function ensureTsdfWorker(){
  if(tsdfWorker)return tsdfWorker;
- tsdfWorker=new Worker('./tsdf-worker.js?v=50-progressive-mesh-prototype-1',{type:'module'});
+ tsdfWorker=new Worker('./tsdf-worker.js?v=50-coarse-lod-1',{type:'module'});
  tsdfWorker.onmessage=e=>{
   const m=e.data||{};
   if(m.type==='ready'){
@@ -119,6 +119,14 @@ function ensureTsdfWorker(){
    tsdfWorkerBusy=false;tsdfIntegratedFrames=m.frames;
    meshCount=m.triangles||0;$('points').textContent=meshCount.toLocaleString('nl-NL');
    $('meshCounter').textContent='Mesh-cache: '+meshCount.toLocaleString('nl-NL')+' / 720.000';
+   if(m.coarseMesh&&gl&&meshProgram){
+    if(!coarseMeshBuffer)coarseMeshBuffer=gl.createBuffer();
+    const coarseData=new Float32Array(m.coarseMesh);
+    gl.bindBuffer(gl.ARRAY_BUFFER,coarseMeshBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER,coarseData,gl.DYNAMIC_DRAW);
+    coarseMeshCount=m.coarseTriangles||0;
+    meshUpdateStats.coarseTriangles=coarseMeshCount;
+   }
    if(m.coloredBlocks&&gl){
     recordPerf('workerColorize',m.colorizeMs||0);
     meshUpdateStats={changedBlocks:m.changedBlocks||m.coloredBlocks.length,changedTriangles:m.changedTriangles||0,transferredBytes:m.transferredBytes||0,uploadedBytes:0,added:m.added||0,updated:m.updated||0,refreshed:m.refreshed||0,removed:m.removed||0,freeSpaceRemoved:m.freeSpaceRemoved||0,freeSpaceChecked:m.freeSpaceChecked||0,freeSpaceProtected:m.freeSpaceProtected||0,freeVertexEvidence:m.freeVertexEvidence||0,freeSpaceAllThree:m.freeSpaceAllThree||0,freeSpacePruneFrame:m.freeSpacePruneFrame||0,uploadCalls:0,prunedVoxels:m.prunedVoxels||0,tsdfPruneChecked:m.tsdfPruneChecked||0,tsdfPruneFreeEvidence:m.tsdfPruneFreeEvidence||0,tsdfPruneOccupiedVeto:m.tsdfPruneOccupiedVeto||0,tsdfPruneFrame:m.tsdfPruneFrame||0,completeExtraction:!!m.completeExtraction,selectedSpatialBlocks:m.selectedSpatialBlocks||0,cumulativeSpatialBlocks:m.cumulativeSpatialBlocks||0,extractionRotation:m.extractionRotation||0,skippedCapacity:m.skippedCapacity||0,reusedSlots:m.reusedSlots||0,cacheFull:!!m.cacheFull,availableTriangles:m.availableTriangles||0};
@@ -159,9 +167,9 @@ function ensureTsdfWorker(){
    dispatchPendingTsdfFrame();
   }
   else if(m.type==='cleared'){
-   tsdfIntegratedFrames=0;tsdfWorkerBusy=false;tsdfPendingFrames=[];tsdfQueuedFrames=0;tsdfDroppedQueue=0;meshCount=0;meshColorCache.clear();
+   tsdfIntegratedFrames=0;tsdfWorkerBusy=false;tsdfPendingFrames=[];tsdfQueuedFrames=0;tsdfDroppedQueue=0;meshCount=0;coarseMeshCount=0;meshColorCache.clear();
    for(const gpu of meshGpuBlocks.values())gl?.deleteBuffer(gpu.buffer);meshGpuBlocks.clear();
-   $('points').textContent='0';$('meshCounter').textContent='Mesh-cache: 0 / 720.000';$('meshStatus').textContent='Worker: gewist · wachtrij 0/8';
+   $('points').textContent='0';$('meshCounter').textContent='Mesh-cache: 0 / 720.000 · grove preview: 0';$('meshStatus').textContent='Worker: gewist · wachtrij 0/8';
    $('toggle').disabled=true;$('clear').disabled=true;$('tsdfStatus').textContent='Engine gereed · 0 frames';$('occupancyStatus').textContent='0 cellen · 0 frames';
   }
   else if(m.type==='error'){
@@ -269,6 +277,15 @@ function drawOverlay(pose){
   gl.uniformMatrix4fv(gl.getUniformLocation(meshProgram,'uProjection'),false,view.projectionMatrix);
   gl.uniform1f(meshAlphaLoc,opacity);
   gl.enableVertexAttribArray(meshPosLoc);gl.enableVertexAttribArray(meshColorLoc);
+  // Coarse 8 cm preview is drawn first and biased slightly behind the fine surface.
+  if(coarseMeshBuffer&&coarseMeshCount>0){
+   gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(1,1);
+   gl.bindBuffer(gl.ARRAY_BUFFER,coarseMeshBuffer);
+   gl.vertexAttribPointer(meshPosLoc,3,gl.FLOAT,false,24,0);
+   gl.vertexAttribPointer(meshColorLoc,3,gl.FLOAT,false,24,12);
+   gl.drawArrays(gl.TRIANGLES,0,coarseMeshCount*3);
+   gl.disable(gl.POLYGON_OFFSET_FILL);
+  }
   for(const gpu of meshGpuBlocks.values()){
    if(!gpu.triangles)continue;
    gl.bindBuffer(gl.ARRAY_BUFFER,gpu.buffer);
