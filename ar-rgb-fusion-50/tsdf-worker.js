@@ -1,6 +1,6 @@
 import init, { TsdfVolume, OccupancyMap } from './wasm/roomai_geometry.js';
 let volume=null,occupancy=null,frames=0,busy=false;
-const VOXEL=.02,TRUNC=.06;
+const VOXEL=.02,TRUNC=.06,COARSE_TRIANGLE_LIMIT=30000;
 const meshColorCache=new Map();
 function colorizeMesh(xyz,rgb,width,height,K,c2w,depth,depthWidth,depthHeight){
  const started=performance.now(),out=new Float32Array(xyz.length/3*6),total=xyz.length/3;
@@ -173,13 +173,18 @@ self.onmessage=async e=>{const m=e.data||{};try{
  if(frames===1||frames%10===0)availableTriangles=volume.surface_mesh_available_triangles();
  // A large odd stride rotates the candidate start on every frame, spreading a capped extraction over the full TSDF.
  const extracted=volume.surface_mesh_spatial_rotating(MAX_EXTRACTED_TRIANGLES,frames*7919);
+ let coarseVertices=null,coarseColorizeMs=0,coarseColorStats=null;
+ if(frames===1||frames%10===0){
+  const coarse=volume.surface_mesh_coarse(COARSE_TRIANGLE_LIMIT,frames*3571);
+  if(coarse.length){const colored=colorizeMesh(new Float32Array(coarse),m.rgb?new Uint8Array(m.rgb):null,m.rgbWidth||0,m.rgbHeight||0,m.rgbK,m.rgbC2w,depth,m.width,m.height);coarseVertices=colored.vertices;coarseColorizeMs=colored.ms;coarseColorStats=colored.stats;}
+ }
  const merged=mergeIntoBlocks(extracted,m,depth,occupancy,prunePass);
  if(prunePass)lastFreeSpaceDiagnostics={freeSpaceChecked:merged.freeSpaceChecked,freeSpaceProtected:merged.freeSpaceProtected,freeVertexEvidence:merged.freeVertexEvidence,freeSpaceAllThree:merged.freeSpaceAllThree,freeSpaceRemoved:merged.freeSpaceRemoved,pruneFrame:frames};
  const {coloredBlocks,transfer}=merged;
  const changedTriangles=coloredBlocks.reduce((sum,b)=>sum+(b.fullData?b.usedTriangles:b.ranges.reduce((n,r)=>n+r.triangles,0)),0);
  self.postMessage({type:'integrated',frames,updates,voxels:volume.voxel_count(),prunedVoxels,tsdfPruneChecked:lastTsdfPruneStats[0],tsdfPruneFreeEvidence:lastTsdfPruneStats[1],tsdfPruneOccupiedVeto:lastTsdfPruneStats[2],tsdfPruneFrame:lastTsdfPruneFrame,
-  coloredBlocks,colorizeMs:merged.colorizeMs,colorStats:merged.colorStats,triangles:triangleTotal,extractedTriangles:extracted.length/9,
+  coloredBlocks,coarseMesh:coarseVertices?coarseVertices.buffer:null,coarseTriangles:coarseVertices?coarseVertices.length/18:0,coarseColorizeMs,coarseColorStats,colorizeMs:merged.colorizeMs+coarseColorizeMs,colorStats:merged.colorStats,triangles:triangleTotal,extractedTriangles:extracted.length/9,
   added:merged.added,updated:merged.geometryUpdated,refreshed:merged.refreshed,removed:merged.removed,freeSpaceRemoved:lastFreeSpaceDiagnostics.freeSpaceRemoved,freeSpaceChecked:lastFreeSpaceDiagnostics.freeSpaceChecked,freeSpaceProtected:lastFreeSpaceDiagnostics.freeSpaceProtected,freeVertexEvidence:lastFreeSpaceDiagnostics.freeVertexEvidence,freeSpaceAllThree:lastFreeSpaceDiagnostics.freeSpaceAllThree,freeSpacePruneFrame:lastFreeSpaceDiagnostics.pruneFrame,completeExtraction:merged.completeExtraction,processedTriangles:merged.processed,blocks:merged.blocks,changedBlocks:coloredBlocks.length,changedTriangles,transferredBytes:merged.transferredBytes,
-  skippedCapacity:merged.skippedCapacity,reusedSlots:merged.reusedSlots,cacheFull:merged.cacheFull,selectedSpatialBlocks:merged.selectedSpatialBlocks,cumulativeSpatialBlocks:merged.cumulativeSpatialBlocks,extractionRotation:frames*7919,availableTriangles,occupancyUpdates,occupancyStats},transfer);
+  skippedCapacity:merged.skippedCapacity,reusedSlots:merged.reusedSlots,cacheFull:merged.cacheFull,selectedSpatialBlocks:merged.selectedSpatialBlocks,cumulativeSpatialBlocks:merged.cumulativeSpatialBlocks,extractionRotation:frames*7919,availableTriangles,occupancyUpdates,occupancyStats},coarseVertices?[...transfer,coarseVertices.buffer]:transfer);
  busy=false;
  }catch(err){busy=false;self.postMessage({type:'error',message:err?.message||String(err)});}};
