@@ -222,7 +222,7 @@ impl TsdfVolume {
         for &(x,y,z) in self.voxels.keys() {
             if x.rem_euclid(step)!=0 || y.rem_euclid(step)!=0 || z.rem_euclid(step)!=0 { continue; }
             if corners.iter().all(|&(dx,dy,dz)| self.voxels.get(&(x+dx,y+dy,z+dz))
-                .map(|v|v.weight>=1.0 && v.observations>=2).unwrap_or(false)) {
+                .map(|v|v.weight>=1.0).unwrap_or(false)) {
                 candidates.push((x,y,z));
             }
         }
