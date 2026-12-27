@@ -287,6 +287,10 @@ mod tests {
         assert!(!spatial_a.is_empty(), "spatial extraction should return the confirmed plane");
         assert_eq!(spatial_a, spatial_b, "spatial extraction must be deterministic");
         assert_eq!(spatial_a.len() % 9, 0, "spatial mesh must contain complete triangles");
+        let rotating_a=v.surface_mesh_spatial_rotating(20,0);
+        let rotating_b=v.surface_mesh_spatial_rotating(20,17);
+        assert_eq!(rotating_a.len(),20*9,"rotating extraction must respect the triangle budget");
+        assert_ne!(rotating_a,rotating_b,"different offsets should expose different spatial subsets under a cap");
         assert!(v.surface_mesh_spatial(0).is_empty(), "zero budget must return an empty mesh");
     }
     // wasm-bindgen's JsValue error construction is only executable in a JS/WASM runtime.
