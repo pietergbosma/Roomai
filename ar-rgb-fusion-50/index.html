@@ -118,7 +118,7 @@ function ensureTsdfWorker(){
   else if(m.type==='integrated'){
    tsdfWorkerBusy=false;tsdfIntegratedFrames=m.frames;
    meshCount=m.triangles||0;$('points').textContent=meshCount.toLocaleString('nl-NL');
-   $('meshCounter').textContent='Mesh-cache: '+meshCount.toLocaleString('nl-NL')+' / 720.000';
+   $('meshCounter').textContent='Mesh-cache: '+meshCount.toLocaleString('nl-NL')+' / 720.000 · grove preview: '+(m.coarseTriangles||coarseMeshCount).toLocaleString('nl-NL');
    if(m.coarseMesh&&gl&&meshProgram){
     if(!coarseMeshBuffer)coarseMeshBuffer=gl.createBuffer();
     const coarseData=new Float32Array(m.coarseMesh);
@@ -161,7 +161,7 @@ function ensureTsdfWorker(){
    }
    $('tsdfStatus').textContent=m.voxels.toLocaleString('nl-NL')+' voxels · '+m.frames+' frames · '+meshCount.toLocaleString('nl-NL')+' bewaard · '+(m.added||0).toLocaleString('nl-NL')+' nieuw · '+(m.updated||0).toLocaleString('nl-NL')+' bijgewerkt · '+(m.blocks||0)+' blokken · '+(m.skippedCapacity||0).toLocaleString('nl-NL')+' geweigerd door totaalbudget'+(m.cacheFull?' · totaalbudget bereikt':'');
    if(m.occupancyStats){const o=m.occupancyStats;$('occupancyStatus').textContent=o[0].toLocaleString('nl-NL')+' cellen · '+o[2].toLocaleString('nl-NL')+' bezet · '+o[1].toLocaleString('nl-NL')+' vrij · '+o[3].toLocaleString('nl-NL')+' onzeker · '+o[4]+' frames';}
-   $('meshStatus').textContent='Worker: '+m.frames+' frames verwerkt · '+(m.updates||0).toLocaleString('nl-NL')+' voxelupdates · '+(m.extractedTriangles||0).toLocaleString('nl-NL')+' driehoeken uit TSDF · '+(m.added||0).toLocaleString('nl-NL')+' nieuw · wachtrij '+tsdfPendingFrames.length+'/8 · overgeslagen '+tsdfDroppedQueue;
+   $('meshStatus').textContent='Worker: '+m.frames+' frames verwerkt · grof '+coarseMeshCount.toLocaleString('nl-NL')+' · '+(m.updates||0).toLocaleString('nl-NL')+' voxelupdates · '+(m.extractedTriangles||0).toLocaleString('nl-NL')+' fijne driehoeken uit TSDF · '+(m.added||0).toLocaleString('nl-NL')+' nieuw · wachtrij '+tsdfPendingFrames.length+'/8 · overgeslagen '+tsdfDroppedQueue;
    $('toggle').disabled=meshCount===0;$('clear').disabled=meshCount===0;
    if(m.frames===1||m.frames%5===0)$('quality').textContent='Rust TSDF · '+m.updates+' voxelupdates · '+meshCount.toLocaleString('nl-NL')+' actief · '+(m.extractedTriangles||0).toLocaleString('nl-NL')+' actueel · '+(m.availableTriangles||0).toLocaleString('nl-NL')+' beschikbaar in TSDF · '+(m.removed||0)+' verouderd verwijderd · '+(m.blocks||0)+' blokken';
    dispatchPendingTsdfFrame();
