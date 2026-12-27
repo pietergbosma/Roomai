@@ -11,6 +11,7 @@ on:
       - "ar-rgb-fusion-46/**"
       - "ar-rgb-fusion-47/**"
       - "ar-rgb-fusion-49/**"
+      - "ar-rgb-fusion-50/**"
       - ".github/workflows/roomai-geometry.yml"
   workflow_dispatch:
 permissions:
