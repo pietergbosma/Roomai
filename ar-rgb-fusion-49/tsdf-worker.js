@@ -168,7 +168,8 @@ self.onmessage=async e=>{const m=e.data||{};try{
  if(prunePass){lastTsdfPruneStats=Array.from(pruneStats);lastTsdfPruneFrame=frames;}
  const [tsdfPruneChecked,tsdfPruneFreeEvidence,tsdfPruneOccupiedVeto,prunedVoxels]=lastTsdfPruneStats;
  if(frames===1||frames%10===0)availableTriangles=volume.surface_mesh_available_triangles();
- const extracted=volume.surface_mesh_spatial(MAX_EXTRACTED_TRIANGLES);
+ // A large odd stride rotates the candidate start on every frame, spreading a capped extraction over the full TSDF.
+ const extracted=volume.surface_mesh_spatial_rotating(MAX_EXTRACTED_TRIANGLES,frames*7919);
  const merged=mergeIntoBlocks(extracted,m,depth,occupancy,prunePass);
  if(prunePass)lastFreeSpaceDiagnostics={freeSpaceChecked:merged.freeSpaceChecked,freeSpaceProtected:merged.freeSpaceProtected,freeVertexEvidence:merged.freeVertexEvidence,freeSpaceAllThree:merged.freeSpaceAllThree,freeSpaceRemoved:merged.freeSpaceRemoved,pruneFrame:frames};
  const {coloredBlocks,transfer}=merged;
