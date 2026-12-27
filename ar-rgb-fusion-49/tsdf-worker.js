@@ -73,6 +73,7 @@ function mergeIntoBlocks(mesh,m,depth,occupancy,checkFreeSpace){
  for(let i=0;i+8<mesh.length;i+=9){
   processed++;
   const info=triangleInfo([mesh[i],mesh[i+1],mesh[i+2]],[mesh[i+3],mesh[i+4],mesh[i+5]],[mesh[i+6],mesh[i+7],mesh[i+8]]);
+  selectedBlocks.add(info.block);extractionBlocksSeen.add(info.block);
   let block=meshBlocks.get(info.block);
   if(!block){
    if(triangleTotal>=TOTAL_TRIANGLE_LIMIT){skippedCapacity++;continue;}
