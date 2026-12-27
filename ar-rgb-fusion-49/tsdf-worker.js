@@ -66,7 +66,7 @@ function triangleInfo(a,b,c){
 }
 function hashKey(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return h>>>0;}
 function mergeIntoBlocks(mesh,m,depth,occupancy,checkFreeSpace){
- let added=0,geometryUpdated=0,refreshed=0,skippedCapacity=0,processed=0;const selectedBlocks=new Set();
+ let added=0,geometryUpdated=0,refreshed=0,skippedCapacity=0,reusedSlots=0,processed=0;const selectedBlocks=new Set();
  const pending=new Map(),aggregate={total:0,projected:0,depthMatched:0,sampled:0,cacheHits:0,grayFallback:0,noDepth:0,nearMiss:0,midMiss:0,farMiss:0,meshInFront:0,meshBehind:0,matchedErrorSum:0};
  let colorizeMs=0;
  const rgb=m.rgb?new Uint8Array(m.rgb):null;
@@ -81,8 +81,10 @@ function mergeIntoBlocks(mesh,m,depth,occupancy,checkFreeSpace){
   }
   let record=block.triangles.get(info.key),isNew=!record,geometryChanged=false,refresh=false;
   if(isNew){
-   if(triangleTotal>=TOTAL_TRIANGLE_LIMIT){skippedCapacity++;continue;}
-   const slot=block.freeSlots.length?block.freeSlots.pop():block.nextSlot++;
+   if(triangleTotal>=TOTAL_TRIANGLE_LIMIT&&block.freeSlots.length===0){skippedCapacity++;continue;}
+   const reusedSlot=block.freeSlots.length>0;
+   const slot=reusedSlot?block.freeSlots.pop():block.nextSlot++;
+   if(reusedSlot)reusedSlots++;
    if(slot>=block.capacity){while(slot>=block.capacity)block.capacity*=2;block.fullUpload=true;}
    record={slot,triangle:info.triangle,vertices:null,lastSeenFrame:frames};block.triangles.set(info.key,record);triangleTotal++;added++;geometryChanged=true;
   }else{
@@ -152,7 +154,7 @@ function mergeIntoBlocks(mesh,m,depth,occupancy,checkFreeSpace){
  }
  const colorStats={...aggregate,meanMatchedError:aggregate.depthMatched?aggregate.matchedErrorSum/aggregate.depthMatched:null};
  const transferredBytes=transfer.reduce((n,b)=>n+b.byteLength,0);
- return {coloredBlocks,transfer,added,geometryUpdated,refreshed,removed,freeSpaceRemoved,freeSpaceChecked,freeSpaceProtected,freeVertexEvidence,freeSpaceAllThree,completeExtraction,processed,blocks:meshBlocks.size,selectedSpatialBlocks:selectedBlocks.size,cumulativeSpatialBlocks:extractionBlocksSeen.size,skippedCapacity,cacheFull:triangleTotal>=TOTAL_TRIANGLE_LIMIT,colorizeMs,colorStats,transferredBytes};
+ return {coloredBlocks,transfer,added,reusedSlots,geometryUpdated,refreshed,removed,freeSpaceRemoved,freeSpaceChecked,freeSpaceProtected,freeVertexEvidence,freeSpaceAllThree,completeExtraction,processed,blocks:meshBlocks.size,selectedSpatialBlocks:selectedBlocks.size,cumulativeSpatialBlocks:extractionBlocksSeen.size,skippedCapacity,cacheFull:triangleTotal>=TOTAL_TRIANGLE_LIMIT,colorizeMs,colorStats,transferredBytes};
 }
 self.onmessage=async e=>{const m=e.data||{};try{
  if(m.type==='init'){await ensure();self.postMessage({type:'ready'});return;}
@@ -178,6 +180,6 @@ self.onmessage=async e=>{const m=e.data||{};try{
  self.postMessage({type:'integrated',frames,updates,voxels:volume.voxel_count(),prunedVoxels,tsdfPruneChecked:lastTsdfPruneStats[0],tsdfPruneFreeEvidence:lastTsdfPruneStats[1],tsdfPruneOccupiedVeto:lastTsdfPruneStats[2],tsdfPruneFrame:lastTsdfPruneFrame,
   coloredBlocks,colorizeMs:merged.colorizeMs,colorStats:merged.colorStats,triangles:triangleTotal,extractedTriangles:extracted.length/9,
   added:merged.added,updated:merged.geometryUpdated,refreshed:merged.refreshed,removed:merged.removed,freeSpaceRemoved:lastFreeSpaceDiagnostics.freeSpaceRemoved,freeSpaceChecked:lastFreeSpaceDiagnostics.freeSpaceChecked,freeSpaceProtected:lastFreeSpaceDiagnostics.freeSpaceProtected,freeVertexEvidence:lastFreeSpaceDiagnostics.freeVertexEvidence,freeSpaceAllThree:lastFreeSpaceDiagnostics.freeSpaceAllThree,freeSpacePruneFrame:lastFreeSpaceDiagnostics.pruneFrame,completeExtraction:merged.completeExtraction,processedTriangles:merged.processed,blocks:merged.blocks,changedBlocks:coloredBlocks.length,changedTriangles,transferredBytes:merged.transferredBytes,
-  skippedCapacity:merged.skippedCapacity,cacheFull:merged.cacheFull,selectedSpatialBlocks:merged.selectedSpatialBlocks,cumulativeSpatialBlocks:merged.cumulativeSpatialBlocks,extractionRotation:frames*7919,availableTriangles,occupancyUpdates,occupancyStats},transfer);
+  skippedCapacity:merged.skippedCapacity,reusedSlots:merged.reusedSlots,cacheFull:merged.cacheFull,selectedSpatialBlocks:merged.selectedSpatialBlocks,cumulativeSpatialBlocks:merged.cumulativeSpatialBlocks,extractionRotation:frames*7919,availableTriangles,occupancyUpdates,occupancyStats},transfer);
  busy=false;
  }catch(err){busy=false;self.postMessage({type:'error',message:err?.message||String(err)});}};
