@@ -81,7 +81,7 @@ function mergeIntoBlocks(mesh,m,depth,occupancy,checkFreeSpace){
   }
   let record=block.triangles.get(info.key),isNew=!record,geometryChanged=false,refresh=false;
   if(isNew){
-   if(triangleTotal>=TOTAL_TRIANGLE_LIMIT&&block.freeSlots.length===0){skippedCapacity++;continue;}
+   if(triangleTotal>=TOTAL_TRIANGLE_LIMIT){skippedCapacity++;continue;}
    const reusedSlot=block.freeSlots.length>0;
    const slot=reusedSlot?block.freeSlots.pop():block.nextSlot++;
    if(reusedSlot)reusedSlots++;
